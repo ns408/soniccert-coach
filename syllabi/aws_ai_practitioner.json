@@ -1,0 +1,78 @@
+{
+  "exam": "AWS Certified AI Practitioner",
+  "code": "AIF-C01",
+  "domains": [
+    {
+      "name": "Fundamentals of AI and ML",
+      "weight": "20%",
+      "topics": [
+        "AI, ML, and deep learning concepts",
+        "Generative AI concepts and use cases",
+        "Responsible AI principles",
+        "AI development lifecycle",
+        "Data requirements for ML",
+        "Model training, validation, and evaluation"
+      ]
+    },
+    {
+      "name": "Fundamentals of Generative AI",
+      "weight": "24%",
+      "topics": [
+        "Foundation models and their capabilities",
+        "Prompt engineering techniques",
+        "Fine-tuning and customization",
+        "Retrieval Augmented Generation (RAG)",
+        "Model evaluation metrics",
+        "Generative AI application patterns"
+      ]
+    },
+    {
+      "name": "Applications of Foundation Models",
+      "weight": "28%",
+      "topics": [
+        "Amazon Bedrock features and capabilities",
+        "Bedrock Agents and Knowledge Bases",
+        "Bedrock Guardrails",
+        "Model selection and deployment",
+        "Integration patterns",
+        "Cost optimization strategies"
+      ]
+    },
+    {
+      "name": "Guidelines for Responsible AI",
+      "weight": "14%",
+      "topics": [
+        "Fairness and bias mitigation",
+        "Transparency and explainability",
+        "Privacy and security",
+        "Governance and compliance",
+        "Human oversight and control",
+        "Environmental impact"
+      ]
+    },
+    {
+      "name": "Security, Compliance, and Governance for AI Solutions",
+      "weight": "14%",
+      "topics": [
+        "AWS security services for AI",
+        "Data protection and encryption",
+        "Access control and IAM",
+        "Compliance frameworks",
+        "Monitoring and auditing",
+        "Incident response"
+      ]
+    }
+  ],
+  "key_services": [
+    "Amazon Bedrock",
+    "Amazon SageMaker",
+    "Amazon Q",
+    "Amazon CodeWhisperer",
+    "Amazon Rekognition",
+    "Amazon Comprehend",
+    "Amazon Textract",
+    "Amazon Translate",
+    "Amazon Polly",
+    "Amazon Transcribe"
+  ]
+}

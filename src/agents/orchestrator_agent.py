@@ -1,0 +1,456 @@
+"""
+Orchestrator Agent - Coordinates multi-agent system
+Uses validated AWS Bedrock Converse API with tool use pattern
+"""
+
+from typing import Dict, Any, Optional, List, Callable
+import json
+import re
+from src.agents.base import Agent
+from src.circuit_breaker import CircuitBreaker
+from src.logger import get_logger
+
+
+class OrchestratorAgent(Agent):
+    """
+    Orchestrator agent that coordinates other agents using tool use
+    
+    Implements the Bedrock Converse API tool use pattern from:
+    - .hackathon/API_VALIDATION.md
+    - AWS Bedrock Function Calling documentation
+    
+    Tools available:
+    - generate_quiz: Call TutorAgent to generate quiz questions
+    - grade_answer: Call GraderAgent to evaluate answers
+    - get_weak_areas: Call MemoryAgent to identify weak topics
+    - get_progress: Call MemoryAgent to get progress summary
+    """
+    
+    def __init__(self, bedrock_client=None, tools: Optional[Dict[str, Callable]] = None):
+        """
+        Initialize orchestrator with tool definitions
+        
+        Args:
+            bedrock_client: boto3 Bedrock Runtime client
+            tools: Dictionary mapping tool names to callable functions
+                   Example: {'generate_quiz': tutor_agent.generate_quiz, ...}
+        """
+        # Use Nova Lite for orchestration (fast reasoning, tool use support)
+        super().__init__("us.amazon.nova-lite-v1:0", bedrock_client)
+        self.logger = get_logger("OrchestratorAgent")
+        self.tools = tools or {}
+        self.tool_config = self._build_tool_config()
+        self.conversation_history = []
+        self.circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=60)
+        
+        self.logger.info("OrchestratorAgent initialized", 
+                        num_tools=len(self.tools),
+                        model="us.amazon.nova-lite-v1:0")
+    
+    def _build_tool_config(self) -> Dict[str, Any]:
+        """
+        Build tool configuration for Bedrock Converse API
+        
+        Returns:
+            Tool configuration dictionary with all registered tools
+        """
+        tools_spec = []
+        
+        # Define available tools
+        tool_definitions = {
+            'generate_quiz': {
+                'description': 'Generate quiz questions on a specific topic',
+                'inputSchema': {
+                    'json': {
+                        'type': 'object',
+                        'properties': {
+                            'topic': {
+                                'type': 'string',
+                                'description': 'Topic to generate quiz on (e.g., "Bedrock", "Lambda")'
+                            },
+                            'difficulty': {
+                                'type': 'string',
+                                'description': 'Difficulty level: Easy, Medium, or Hard',
+                                'enum': ['Easy', 'Medium', 'Hard']
+                            },
+                            'num_questions': {
+                                'type': 'integer',
+                                'description': 'Number of questions to generate (1-10)',
+                                'minimum': 1,
+                                'maximum': 10
+                            }
+                        },
+                        'required': ['topic']
+                    }
+                }
+            },
+            'grade_answer': {
+                'description': 'Grade a user answer to a quiz question',
+                'inputSchema': {
+                    'json': {
+                        'type': 'object',
+                        'properties': {
+                            'question': {
+                                'type': 'string',
+                                'description': 'The quiz question'
+                            },
+                            'user_answer': {
+                                'type': 'string',
+                                'description': 'The user\'s answer'
+                            },
+                            'correct_answer': {
+                                'type': 'string',
+                                'description': 'The correct answer'
+                            },
+                            'topic': {
+                                'type': 'string',
+                                'description': 'Topic of the question'
+                            }
+                        },
+                        'required': ['question', 'user_answer', 'correct_answer', 'topic']
+                    }
+                }
+            },
+            'get_weak_areas': {
+                'description': 'Get topics where the user has struggled most',
+                'inputSchema': {
+                    'json': {
+                        'type': 'object',
+                        'properties': {},
+                        'required': []
+                    }
+                }
+            },
+            'get_progress': {
+                'description': 'Get overall progress summary and statistics',
+                'inputSchema': {
+                    'json': {
+                        'type': 'object',
+                        'properties': {},
+                        'required': []
+                    }
+                }
+            }
+        }
+        
+        # Build tool specs for registered tools only
+        for tool_name in self.tools.keys():
+            if tool_name in tool_definitions:
+                tools_spec.append({
+                    'toolSpec': {
+                        'name': tool_name,
+                        'description': tool_definitions[tool_name]['description'],
+                        'inputSchema': tool_definitions[tool_name]['inputSchema']
+                    }
+                })
+        
+        return {
+            'tools': tools_spec,
+            'toolChoice': {'auto': {}}  # Let model decide when to use tools
+        }
+    
+    def invoke(self, task: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Invoke orchestrator with a task
+        
+        Args:
+            task: Task specification with 'type' and parameters
+            context: Optional context information
+            
+        Returns:
+            Result dictionary with orchestrator's response
+        """
+        task_type = task.get('type', 'unknown')
+        self.logger.info("Invoking orchestrator task", task_type=task_type)
+        
+        try:
+            if task['type'] == 'orchestrate_session':
+                result = self._orchestrate_session(task, context)
+            elif task['type'] == 'process_user_input':
+                result = self._process_user_input(task, context)
+            else:
+                raise ValueError(f"Unknown task type: {task['type']}")
+            
+            self.logger.info("Task completed successfully", task_type=task_type, status="success")
+            return result
+        except Exception as e:
+            self.logger.error("Task failed", task_type=task_type, error=str(e), status="error")
+            raise
+    
+    def _orchestrate_session(self, task: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Orchestrate a tutoring session
+        
+        Args:
+            task: Must contain 'user_level' and 'topic'
+            context: Optional context
+            
+        Returns:
+            Session orchestration result
+        """
+        user_level = task.get('user_level', 'Beginner')
+        topic = task.get('topic', 'AWS Services')
+        
+        self.logger.info("Orchestrating session", user_level=user_level, topic=topic)
+        
+        system_prompt = f"""You are an AI tutoring orchestrator for AI and Cloud certification exams.
+
+CRITICAL: When starting a session, you MUST immediately call the generate_quiz tool to create questions. Do NOT chat or introduce yourself first.
+
+Your role is to:
+1. Generate quiz questions using the generate_quiz tool
+2. Evaluate user answers using the grade_answer tool
+3. Track weak areas using get_weak_areas tool
+4. Monitor progress using get_progress tool
+
+User Level: {user_level}
+Current Topic: {topic}
+
+Start by generating 3-5 quiz questions on {topic} at {user_level} difficulty level."""
+        
+        user_message = f"Start a tutoring session on {topic} for a {user_level} level student."
+        
+        return self._invoke_with_tools(system_prompt, user_message)
+    
+    def _process_user_input(self, task: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Process user input in an ongoing session
+        
+        Args:
+            task: Must contain 'user_input'
+            context: Optional context
+            
+        Returns:
+            Processing result
+        """
+        user_input = task.get('user_input', '')
+        
+        self.logger.info("Processing user input", input_length=len(user_input))
+        
+        system_prompt = """You are an AI tutoring orchestrator for AWS AI Practitioner certification.
+Use the available tools to:
+1. Generate quiz questions when appropriate
+2. Grade answers using the grade_answer tool
+3. Check weak areas and progress
+4. Provide personalized feedback and recommendations"""
+        
+        try:
+            result = self._invoke_with_tools(system_prompt, user_input)
+            self.logger.info("User input processed successfully", result_type=result.get('type'))
+            return result
+        except Exception as e:
+            self.logger.error("Failed to process user input", error=str(e))
+            raise
+    
+    def _invoke_with_tools(self, system_prompt: str, user_message: str) -> Dict[str, Any]:
+        """
+        Invoke Bedrock with tool use capability
+        
+        Implements the tool use pattern from .hackathon/API_VALIDATION.md
+        
+        Args:
+            system_prompt: System instructions
+            user_message: User's message
+            
+        Returns:
+            Result with tool calls executed or text response
+        """
+        self.logger.info("Invoking Bedrock with tools", 
+                        message_length=len(user_message),
+                        conversation_history_length=len(self.conversation_history))
+        
+        # Add to conversation history
+        self.conversation_history.append({
+            "role": "user",
+            "content": [{"text": user_message}]
+        })
+        
+        try:
+            # Call Bedrock with tool config (circuit breaker for resilience)
+            response = self.circuit_breaker.call(
+                self.bedrock.converse,
+                modelId=self.model_id,
+                messages=self.conversation_history,
+                system=[{"text": system_prompt}],
+                toolConfig=self.tool_config,
+                inferenceConfig={
+                    "temperature": 0.7,
+                    "maxTokens": 2000
+                }
+            )
+            
+            self.logger.debug("Bedrock response received", 
+                            response_keys=list(response.keys()))
+            
+            # Parse response
+            output_content = response['output']['message']['content']
+            
+            # Check for tool use
+            tool_use_item = next((c for c in output_content if 'toolUse' in c), None)
+            
+            if tool_use_item:
+                tool_name = tool_use_item['toolUse']['name']
+                self.logger.info("Tool use detected", tool_name=tool_name)
+                return self._handle_tool_use(tool_use_item['toolUse'], output_content, system_prompt, user_message)
+            
+            # No tool use, return text response
+            text_response = next((c['text'] for c in output_content if 'text' in c), None)
+
+            # Strip internal <thinking>...</thinking> tags from model output
+            if text_response:
+                text_response = re.sub(r'<thinking>.*?</thinking>', '', text_response, flags=re.DOTALL).strip()
+            
+            self.logger.info("Text response generated", response_length=len(text_response) if text_response else 0)
+            
+            # Add assistant response to history
+            self.conversation_history.append({
+                "role": "assistant",
+                "content": output_content
+            })
+            
+            return {
+                'type': 'text_response',
+                'response': text_response,
+                'tool_used': False
+            }
+        except Exception as e:
+            self.logger.error("Bedrock invocation failed", error=str(e), error_type=type(e).__name__)
+            raise
+    
+    def _handle_tool_use(self, tool_use: Dict[str, Any], output_content: List[Dict[str, Any]], 
+                        system_prompt: str, user_message: str) -> Dict[str, Any]:
+        """
+        Handle tool use response from Bedrock
+        
+        Args:
+            tool_use: Tool use specification from Bedrock
+            output_content: Full output content from Bedrock
+            system_prompt: System prompt for context
+            user_message: Original user message
+            
+        Returns:
+            Result with tool execution results
+        """
+        tool_name = tool_use['name']
+        tool_args = tool_use['input'] or {}
+        tool_use_id = tool_use['toolUseId']
+        
+        self.logger.info("Handling tool use", tool_name=tool_name, 
+                        tool_args_keys=list(tool_args.keys()) if tool_args else [])
+        
+        # Map tools to agent names for visibility
+        agent_names = {
+            'generate_quiz': 'TutorAgent',
+            'grade_answer': 'GraderAgent',
+            'get_weak_areas': 'MemoryAgent',
+            'get_progress': 'MemoryAgent'
+        }
+        agent_name = agent_names.get(tool_name, 'Agent')
+
+        # Execute tool
+        if tool_name not in self.tools:
+            tool_result = f"Error: Tool '{tool_name}' not registered"
+            tool_status = 'error'
+            self.logger.error("Tool not registered", tool_name=tool_name)
+        else:
+            try:
+                print(f"\n[{agent_name} working...]")
+                self.logger.debug("Executing tool", tool_name=tool_name)
+                tool_result = self.tools[tool_name](**tool_args)
+                tool_status = 'success'
+                print(f"[{agent_name} complete]")
+                self.logger.info("Tool executed successfully", tool_name=tool_name,
+                                result_type=type(tool_result).__name__)
+            except Exception as e:
+                tool_result = f"Error executing {tool_name}: {str(e)}"
+                tool_status = 'error'
+                print(f"[{agent_name} error]")
+                self.logger.error("Tool execution failed", tool_name=tool_name, error=str(e))
+        
+        # Add assistant response with tool use to history
+        self.conversation_history.append({
+            "role": "assistant",
+            "content": output_content
+        })
+        
+        # Add tool result to history
+        self.conversation_history.append({
+            "role": "user",
+            "content": [{
+                'toolResult': {
+                    'toolUseId': tool_use_id,
+                    'content': [{"text": str(tool_result)}],
+                    'status': tool_status
+                }
+            }]
+        })
+        
+        self.logger.debug("Continuing conversation with tool result", 
+                         tool_status=tool_status,
+                         conversation_length=len(self.conversation_history))
+        
+        try:
+            # Continue conversation with tool result (circuit breaker for resilience)
+            response = self.circuit_breaker.call(
+                self.bedrock.converse,
+                modelId=self.model_id,
+                messages=self.conversation_history,
+                system=[{"text": system_prompt}],
+                toolConfig=self.tool_config,
+                inferenceConfig={
+                    "temperature": 0.7,
+                    "maxTokens": 2000
+                }
+            )
+            
+            # Parse final response
+            final_content = response['output']['message']['content']
+            final_text = next((c['text'] for c in final_content if 'text' in c), None)
+
+            # Strip internal <thinking>...</thinking> tags from model output
+            if final_text:
+                final_text = re.sub(r'<thinking>.*?</thinking>', '', final_text, flags=re.DOTALL).strip()
+
+            self.logger.info("Final response generated after tool use", 
+                            response_length=len(final_text) if final_text else 0)
+            
+            # Add final response to history
+            self.conversation_history.append({
+                "role": "assistant",
+                "content": final_content
+            })
+            
+            return {
+                'type': 'tool_response',
+                'tool_name': tool_name,
+                'tool_args': tool_args,
+                'tool_result': tool_result,
+                'tool_status': tool_status,
+                'response': final_text,
+                'tool_used': True
+            }
+        except Exception as e:
+            self.logger.error("Failed to continue conversation after tool use", error=str(e))
+            raise
+    
+    def register_tool(self, tool_name: str, tool_func: Callable) -> None:
+        """
+        Register a tool for use by the orchestrator
+        
+        Args:
+            tool_name: Name of the tool
+            tool_func: Callable function that implements the tool
+        """
+        self.logger.info("Registering tool", tool_name=tool_name)
+        self.tools[tool_name] = tool_func
+        # Rebuild tool config with new tool
+        self.tool_config = self._build_tool_config()
+        self.logger.debug("Tool registered and config rebuilt", 
+                         total_tools=len(self.tools))
+    
+    def reset_conversation(self) -> None:
+        """Reset conversation history for a new session"""
+        self.logger.info("Resetting conversation history", 
+                        previous_length=len(self.conversation_history))
+        self.conversation_history = []
+        self.logger.debug("Conversation history reset")

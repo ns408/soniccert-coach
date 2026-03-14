@@ -1,0 +1,239 @@
+"""
+Main entry point for SonicCert Coach
+Multi-agent tutoring system for AWS AI Practitioner certification
+"""
+
+import sys
+import argparse
+from pathlib import Path
+from src.cache import MemoryManager
+from src.orchestrator_integration import OrchestratorIntegration
+from src.logger import get_logger
+
+logger = get_logger("main")
+
+
+def initialize_system():
+    """Initialize the tutoring system"""
+    logger.info("Initializing tutoring system")
+    
+    try:
+        # Initialize memory manager
+        memory_manager = MemoryManager()
+        logger.debug("Memory manager initialized")
+        
+        # Initialize orchestrator integration
+        integration = OrchestratorIntegration(memory_manager)
+        logger.info("System initialization completed successfully")
+        
+        return integration, memory_manager
+    except Exception as e:
+        logger.error("System initialization failed", error=str(e))
+        raise
+
+
+def run_interactive_session(integration: OrchestratorIntegration):
+    """
+    Run an interactive tutoring session
+    
+    Args:
+        integration: OrchestratorIntegration instance
+    """
+    logger.info("Starting interactive session")
+    
+    print("\n" + "="*60)
+    print("Welcome to SonicCert Coach")
+    print("AWS AI Practitioner Certification Tutor")
+    print("="*60 + "\n")
+
+    # Show prior progress if available
+    stats = integration.memory_manager.get_stats()
+    weak_areas = integration.get_weak_areas()
+    suggested_topic = weak_areas[0][0] if weak_areas else None
+
+    if stats['sessions'] > 0:
+        accuracy = stats['accuracy']
+        print(f"Welcome back! Your progress so far:")
+        print(f"  Sessions: {stats['sessions']}  |  Questions: {stats['total_questions']}  |  Accuracy: {accuracy:.0f}%")
+        if suggested_topic:
+            print(f"  Suggested focus: {suggested_topic} (your weakest area)")
+        print()
+
+    # Get user level
+    print("What is your proficiency level?")
+    print("1. Beginner")
+    print("2. Intermediate")
+    print("3. Advanced")
+    
+    level_choice = input("\nEnter choice (1-3) [default: 1]: ").strip()
+    level_map = {'1': 'Beginner', '2': 'Intermediate', '3': 'Advanced'}
+    user_level = level_map.get(level_choice, 'Beginner')
+    if level_choice not in level_map:
+        print(f"Defaulting to: Beginner")
+    
+    logger.debug("User level selected", user_level=user_level)
+    
+    # Get topic preference
+    if suggested_topic:
+        print(f"\nWould you like to focus on a specific topic? (press Enter to use suggested: {suggested_topic})")
+    else:
+        print("\nWould you like to focus on a specific topic? (press Enter for random)")
+    topic_input = input("Topic (optional): ").strip()
+
+    if topic_input:
+        topic = topic_input
+    elif suggested_topic:
+        topic = suggested_topic
+        print(f"Using suggested topic: {topic}")
+    else:
+        topic = None
+        print("No topic selected — one will be chosen for you.")
+    
+    logger.debug("Topic preference", topic=topic)
+    
+    # Start session
+    print("\nStarting tutoring session...")
+    try:
+        result = integration.start_session(user_level=user_level, topic=topic)
+        
+        if 'error' in result:
+            logger.error("Session start failed", error=result['error'])
+            print(f"Error: {result['error']}")
+            return
+        
+        print(f"\nSession started!")
+        print(f"Level: {result['user_level']}")
+        print(f"Topic: {result['topic']}")
+        print("\nType 'quit' to end session, 'progress' to see progress, 'help' for commands\n")
+        
+        logger.info("Session started successfully", 
+                   user_level=result['user_level'],
+                   topic=result['topic'])
+    except Exception as e:
+        logger.error("Exception during session start", error=str(e), error_type=type(e).__name__)
+        print(f"Error starting session: {e}")
+        import traceback
+        traceback.print_exc()
+        return
+    
+    # Session loop
+    while integration.session_active:
+        try:
+            user_input = input("You: ").strip()
+            
+            if not user_input:
+                continue
+            
+            # Handle commands
+            if user_input.lower() == 'quit':
+                logger.info("User requested session quit")
+                break
+            elif user_input.lower() == 'progress':
+                logger.debug("User requested progress summary")
+                progress = integration.get_progress_summary()
+                print(f"\n{progress}\n")
+                continue
+            elif user_input.lower() == 'weak':
+                logger.debug("User requested weak areas")
+                weak_areas = integration.get_weak_areas()
+                print("\nWeak areas:")
+                for topic, errors in weak_areas[:5]:
+                    print(f"  - {topic}: {errors} errors")
+                print()
+                continue
+            elif user_input.lower() == 'help':
+                logger.debug("User requested help")
+                print_help()
+                continue
+            
+            # Process user input through orchestrator
+            logger.debug("Processing user input", input_length=len(user_input))
+            print("\nProcessing your input...")
+            response = integration.process_user_input(user_input)
+            
+            # Display response
+            if response.get('type') == 'tool_response':
+                print(f"\nAssistant (used {response.get('tool_name')}): {response.get('response')}\n")
+            else:
+                print(f"\nAssistant: {response.get('response')}\n")
+        
+        except KeyboardInterrupt:
+            logger.info("Session interrupted by user (Ctrl+C)")
+            print("\n\nSession interrupted")
+            break
+        except Exception as e:
+            logger.error("Exception during input processing", error=str(e), error_type=type(e).__name__)
+            print(f"Error processing input: {e}")
+            import traceback
+            traceback.print_exc()
+            continue
+    
+    # End session
+    if integration.session_active:
+        logger.info("Ending active session")
+        summary = integration.end_session()
+        print(f"\nSession ended")
+        print(f"Questions answered: {summary.get('answers_count', 0)}")
+
+        progress = summary.get('progress', {})
+        if progress and 'progress' in progress:
+            print(f"\nFinal progress:")
+            print(progress['progress'])
+        else:
+            print(f"\nGreat start! Keep practicing to build your progress history.")
+
+        logger.info("Session ended", answers_count=summary.get('answers_count', 0))
+
+
+def print_help():
+    """Print help message"""
+    print("""
+Available commands:
+  quit      - End the tutoring session
+  progress  - Show your progress summary
+  weak      - Show your weak areas
+  help      - Show this help message
+
+Just type your answers or questions to interact with the tutor.
+""")
+
+
+def main():
+    """Main entry point"""
+    logger.info("SonicCert Coach starting")
+
+    parser = argparse.ArgumentParser(description='SonicCert Coach - AI Certification Tutor')
+    parser.add_argument('--demo', action='store_true', help='Run in demo mode with pre-seeded progress data')
+    args = parser.parse_args()
+
+    try:
+        # Initialize system
+        logger.info("Initializing system components")
+        integration, memory_manager = initialize_system()
+
+        # Seed demo data if requested
+        if args.demo:
+            memory_manager.seed_demo_data()
+            print("\nDemo mode: Pre-loaded with sample progress data\n")
+            logger.info("Demo mode activated, progress data seeded")
+
+        # Run interactive session
+        run_interactive_session(integration)
+        
+        print("\nThank you for using SonicCert Coach!")
+        print("Keep practicing to improve your AWS AI Practitioner skills.\n")
+        
+        logger.info("SonicCert Coach session completed successfully")
+    
+    except KeyboardInterrupt:
+        logger.info("Application interrupted by user (Ctrl+C)")
+        print("\n\nGoodbye!")
+        sys.exit(0)
+    except Exception as e:
+        logger.critical("Fatal error in main", error=str(e), error_type=type(e).__name__)
+        print(f"Fatal error: {e}")
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()

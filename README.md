@@ -1,0 +1,242 @@
+# SonicCert Coach - Multi-Agent AI Tutor
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![AWS Bedrock](https://img.shields.io/badge/AWS-Bedrock-orange.svg)](https://aws.amazon.com/bedrock/)
+[![Amazon Nova](https://img.shields.io/badge/Amazon-Nova-purple.svg)](https://aws.amazon.com/bedrock/nova/)
+[![Tests](https://img.shields.io/badge/tests-41%20passing-brightgreen.svg)](#testing)
+
+**Production-ready multi-agent AI tutoring system for AI and Cloud certification exams**
+
+Built for the [Amazon Nova AI Hackathon](https://aws.amazon.com/events/) — Agentic AI Category
+
+---
+
+## The Problem
+
+Certification prep for AI and Cloud exams requires personalized quizzes, intelligent grading, progress tracking, and adaptive difficulty. Existing tools are either static question banks or single-agent chatbots that lack specialization.
+
+## The Solution
+
+SonicCert Coach is a **multi-agent system** where four specialized agents coordinate through the Bedrock Converse API tool use pattern to deliver intelligent, adaptive tutoring:
+
+```
+                    ┌──────────────────────────────────────┐
+                    │      OrchestratorAgent (Nova Lite)    │
+                    │                                      │
+                    │  Central reasoning & decision-making  │
+                    │  Bedrock Converse API + Tool Use      │
+                    │  Circuit breaker for API resilience   │
+                    └──────┬──────────┬──────────┬─────────┘
+                           │          │          │
+              ┌────────────┘          │          └────────────┐
+              │                       │                       │
+   ┌──────────▼──────────┐ ┌─────────▼──────────┐ ┌─────────▼──────────┐
+   │  TutorAgent         │ │  GraderAgent       │ │  MemoryAgent       │
+   │  (Nova Pro)         │ │  (Nova Pro)        │ │  (Python)          │
+   │                     │ │                    │ │                    │
+   │  Quiz generation    │ │  Answer evaluation │ │  Progress tracking │
+   │  Concept explain.   │ │  Detailed feedback │ │  Weak area analysis│
+   └─────────────────────┘ └────────────────────┘ └────────────────────┘
+              │                       │                       │
+              └───────────────────────┼───────────────────────┘
+                                      │
+                    ┌─────────────────▼──────────────────────┐
+                    │         AWS Bedrock Runtime             │
+                    │   us-east-1 | Nova Lite + Nova Pro      │
+                    └────────────────────────────────────────┘
+```
+
+### Why Multi-Agent?
+
+| Single-Agent Approach | SonicCert Coach |
+|---|---|
+| One model does everything | Specialized agents for each task |
+| No separation of concerns | Orchestrator delegates to the right specialist |
+| Static difficulty | 70% weak-area focus, 30% exploration |
+| No memory across sessions | Persistent progress tracking |
+| Simple prompt/response | Bedrock Converse API tool use pattern |
+
+---
+
+## Quick Start
+
+```bash
+# Install dependencies
+pip install -r requirements.txt
+
+# Ensure AWS credentials are available (see AWS Setup below)
+
+# Run the tutor
+python -m src.main
+
+# Demo mode (pre-seeded progress data for demonstrations)
+python -m src.main --demo
+```
+
+### Demo Mode
+
+Use `--demo` to pre-load realistic progress data so adaptive learning is visible immediately — useful for demonstrations and presentations:
+
+```
+$ python -m src.main --demo
+
+Demo mode: Pre-loaded with sample progress data
+
+============================================================
+Welcome to SonicCert Coach
+AI & Cloud Certification Tutor
+============================================================
+
+Welcome back! Your progress so far:
+  Sessions: 5  |  Questions: 25  |  Accuracy: 72%
+  Suggested focus: Bedrock Guardrails (your weakest area)
+```
+
+---
+
+## AWS Setup
+
+The app uses the standard boto3 credential chain. Any of these work:
+
+```bash
+# Browser-based login (recommended)
+aws login
+
+# SSO profile
+aws sso login --profile <your-profile>
+AWS_PROFILE=<your-profile> python -m src.main
+
+# Assume a role
+source scripts/assume-role.sh <role-arn>
+
+# Environment variables
+export AWS_ACCESS_KEY_ID=...
+export AWS_SECRET_ACCESS_KEY=...
+export AWS_SESSION_TOKEN=...
+```
+
+### Minimum Required Permissions
+
+Only Bedrock access is needed — no S3, DynamoDB, Lambda, or other services.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BedrockInvokeModels",
+      "Effect": "Allow",
+      "Action": [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+        "bedrock:Converse",
+        "bedrock:ConverseStream"
+      ],
+      "Resource": [
+        "arn:aws:bedrock:*::foundation-model/amazon.nova-lite-v1:0",
+        "arn:aws:bedrock:*::foundation-model/amazon.nova-pro-v1:0"
+      ]
+    }
+  ]
+}
+```
+
+---
+
+## Key Features
+
+### Adaptive Learning Algorithm
+Topics are selected using a two-stage algorithm:
+1. **Domain weighting** — exam domains are picked proportionally to their real exam weight (e.g. Applications of Foundation Models at 28%)
+2. **Weak-area bias** — within each domain, 70% of questions target your weakest topics, 30% explore new areas
+
+### Agent Orchestration with Tool Use
+The OrchestratorAgent uses the Bedrock Converse API tool use pattern to coordinate specialists:
+
+| Tool | Agent | Purpose |
+|------|-------|---------|
+| `generate_quiz` | TutorAgent | Generate adaptive quiz questions |
+| `grade_answer` | GraderAgent | Evaluate answers with feedback |
+| `get_weak_areas` | MemoryAgent | Identify topics needing focus |
+| `get_progress` | MemoryAgent | Review cumulative statistics |
+
+During a session, you can see which agent is working:
+```
+[TutorAgent working...]
+[TutorAgent complete]
+```
+
+### Production Patterns
+- **Circuit Breaker** — wraps Bedrock API calls for resilience (3 failures trips, 60s recovery)
+- **Response Caching** — caches quiz generations and explanations to reduce API costs
+- **Structured Logging** — JSON logs to `~/.soniccerts/logs/` for observability
+- **Persistent Memory** — progress and weak areas saved across sessions to `~/.soniccerts/`
+
+---
+
+## Session Commands
+
+| Command | Action |
+|---------|--------|
+| *(type your answer)* | Answer quiz questions |
+| `progress` | View your statistics |
+| `weak` | Show your weak areas |
+| `help` | Show available commands |
+| `quit` | End the session |
+
+---
+
+## Testing
+
+```bash
+pytest tests/ -v
+```
+
+```
+tests/test_agents.py            23 passed
+tests/test_integration.py        9 passed
+tests/test_phase3_integration.py 9 passed
+─────────────────────────────────────────
+Total                           41 passed
+```
+
+---
+
+## Project Structure
+
+```
+src/
+├── main.py                    # Entry point, interactive session loop
+├── orchestrator_integration.py # Coordinates multi-agent system
+├── tutoring.py                # Adaptive topic selection algorithm
+├── cache.py                   # Response caching + memory persistence
+├── circuit_breaker.py         # API resilience pattern
+├── logger.py                  # Structured JSON logging
+└── agents/
+    ├── base.py                # Abstract agent base class
+    ├── orchestrator_agent.py  # Central coordinator (Nova Lite)
+    ├── tutor_agent.py         # Quiz generation (Nova Pro)
+    ├── grader_agent.py        # Answer evaluation (Nova Pro)
+    └── memory_agent.py        # Progress tracking (Python)
+
+syllabi/
+└── aws_ai_practitioner.json   # AWS AIF-C01 exam structure
+
+tests/                         # 41 tests, all passing
+```
+
+---
+
+## Technical Stack
+
+| Component | Technology |
+|-----------|-----------|
+| Language | Python 3.12+ |
+| AI Runtime | AWS Bedrock (Converse API) |
+| Orchestrator Model | Amazon Nova Lite |
+| Specialist Models | Amazon Nova Pro |
+| Persistence | JSON (file-based) |
+| Testing | pytest |
+
+---

@@ -14,6 +14,7 @@ from src.cache import MemoryManager
 from src.orchestrator_integration import OrchestratorIntegration
 from src.config import SUPPORTED_EXAMS, DEFAULT_EXAM, validate_exam_id
 from src.logger import get_logger
+from src.report import render_session_report
 
 logger = get_logger("main")
 console = Console()
@@ -122,6 +123,11 @@ def run_interactive_session(integration: OrchestratorIntegration):
         print(f"Topic: {result['topic']}")
         print("\nType 'quit' to end session, 'progress' to see progress, 'help' for commands\n")
 
+        # Display the opening questions from the orchestrator
+        opening = result.get('orchestrator_response', {}).get('response')
+        if opening:
+            print(f"Assistant: {opening}\n")
+
         logger.info("Session started successfully",
                     user_level=result['user_level'],
                     topic=result['topic'])
@@ -194,12 +200,13 @@ def run_interactive_session(integration: OrchestratorIntegration):
         print(f"\nSession ended")
         print(f"Questions answered: {summary.get('answers_count', 0)}")
 
-        progress = summary.get('progress', {})
-        if progress and 'progress' in progress:
-            print(f"\nFinal progress:")
-            print(progress['progress'])
-        else:
-            print(f"\nGreat start! Keep practicing to build your progress history.")
+        stats = integration.memory_manager.get_stats()
+        quiz_history = integration.memory_manager.memory.get('quiz_history', [])
+        render_session_report({
+            'exam_code': stats.get('exam_code', exam_cfg['code']),
+            'weak_areas': integration.memory_manager.memory.get('weak_areas', {}),
+            'answers': quiz_history[-50:],
+        }, console)
 
         logger.info("Session ended", answers_count=summary.get('answers_count', 0))
 

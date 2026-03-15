@@ -240,3 +240,33 @@ tests/                         # 41 tests, all passing
 | Testing | pytest |
 
 ---
+
+## Bedrock Guardrails (Optional Input Safety)
+
+Guardrails add an optional safety layer to the OrchestratorAgent's Bedrock calls, protecting against prompt injection, topic deviation, and harmful content.
+
+**Setup:**
+
+1. Open the AWS Console → Amazon Bedrock → Guardrails → Create guardrail
+2. Configure the policies you want (content filters, denied topics, word filters)
+3. Copy the Guardrail ID from the console
+4. Set the env var before running:
+
+```bash
+export GUARDRAIL_ID=your-guardrail-id
+export GUARDRAIL_VERSION=DRAFT   # or a published version number
+python -m src.main
+```
+
+When `GUARDRAIL_ID` is unset (the default), the system behaves exactly as before — no guardrail params are sent to Bedrock and no errors occur.
+
+---
+
+## Vision & Roadmap
+
+SonicCert Coach is designed to grow beyond the hackathon scope:
+
+- **Any AWS cert** — the `syllabi/` directory and `SUPPORTED_EXAMS` registry already support adding CLF-C02, SAP-C02, or any future cert by dropping in a JSON syllabus file
+- **Cross-certification topic connections** — shared concepts (IAM, VPC, S3) across certs could be surfaced to reinforce learning across exams
+- **Provider-agnostic topic relationships** — the topic graph model could extend to non-AWS certifications (GCP, Azure, Kubernetes)
+- **Bedrock Guardrails for input safety** — already wired in; just set `GUARDRAIL_ID` to activate for production deployments

@@ -46,6 +46,17 @@ def demo_exam(exam_id: str, topic: str, user_level: str = 'Intermediate'):
     response = integration.process_user_input(user_input)
     print(f"Assistant: {response.get('response', 'No response')}\n")
 
+    # Demonstrate ExplainAgent
+    explain_concept = "RAG" if "RAG" in topic or exam_id == "aip-c01" else "Amazon Bedrock"
+    explain_input = f"explain {explain_concept}"
+    print(f"{'='*70}")
+    print(f"Demonstrating ExplainAgent...")
+    print(f"{'='*70}\n")
+    print(f"User: {explain_input}\n")
+
+    explain_response = integration.process_user_input(explain_input)
+    print(f"Assistant: {explain_response.get('response', 'No response')}\n")
+
     # Get progress
     print(f"{'='*70}")
     print("Checking progress...")

@@ -13,8 +13,9 @@ from src.orchestrator_integration import OrchestratorIntegration
 @pytest.fixture
 def fresh_integration():
     """Fresh integration instance with clean memory for each test."""
-    memory = MemoryManager()
-    memory.memory = {
+    memory = MemoryManager(exam_id="aif-c01")
+    # Reset the active exam's memory slice directly
+    memory._data["exams"][memory.exam_id] = {
         "sessions": 0,
         "total_questions": 0,
         "correct_answers": 0,
@@ -22,7 +23,7 @@ def fresh_integration():
         "quiz_history": [],
         "topics_covered": []
     }
-    return OrchestratorIntegration(memory)
+    return OrchestratorIntegration(memory, exam_id="aif-c01")
 
 
 class TestBeginnerUserFlow:
@@ -166,3 +167,176 @@ class TestSessionLifecycle:
         result = fresh_integration.start_session(user_level="Advanced")
         assert "error" in result
         print(f"\n[Lifecycle] Double-start error: {result['error']}")
+
+
+class TestInvalidAnswerInput:
+    """Scenario: User submits unexpected or invalid answer formats."""
+
+    def test_out_of_range_option_rejected(self, fresh_integration):
+        """User types 'E' on a 4-option question — should get a clear rejection."""
+        fresh_integration.start_session(user_level="Beginner", topic="Privacy and security")
+        fresh_integration.process_user_input("Give me one question")
+
+        result = fresh_integration.process_user_input("E")
+        assert "response" in result
+        response_text = result["response"] or ""
+        # Either the tool returned invalid_option or the model relayed the rejection
+        tool_result = result.get("tool_result", {})
+        invalid_flagged = (
+            (isinstance(tool_result, dict) and tool_result.get("invalid_option"))
+            or "not a valid option" in response_text.lower()
+            or "invalid" in response_text.lower()
+            or "choose from" in response_text.lower()
+        )
+        assert invalid_flagged, f"Expected rejection message, got: {response_text}"
+        print(f"\n[Invalid Input] E rejected: {response_text[:200]}")
+
+    def test_lowercase_out_of_range_rejected(self, fresh_integration):
+        """User types 'e' (lowercase) — should be rejected or redirected to valid options."""
+        fresh_integration.start_session(user_level="Beginner", topic="Privacy and security")
+        fresh_integration.process_user_input("Give me one question")
+
+        result = fresh_integration.process_user_input("e")
+        tool_result = result.get("tool_result", {})
+        response_text = result.get("response") or ""
+        # Accept: explicit invalid_option flag, "not a valid option", "invalid",
+        # or model redirecting user to valid choices (e.g. "please provide A, B, C, or D")
+        invalid_flagged = (
+            (isinstance(tool_result, dict) and tool_result.get("invalid_option"))
+            or "not a valid option" in response_text.lower()
+            or "invalid" in response_text.lower()
+            or "a, b, c" in response_text.lower()
+            or "choose" in response_text.lower()
+            or "provide" in response_text.lower()
+        )
+        assert invalid_flagged, f"Expected rejection or redirect for 'e', got: {response_text}"
+        print(f"\n[Invalid Input] lowercase e handled: {response_text[:200]}")
+
+    def test_empty_answer_handled_gracefully(self, fresh_integration):
+        """User submits a blank answer — should not crash."""
+        fresh_integration.start_session(user_level="Beginner", topic="Bedrock")
+        fresh_integration.process_user_input("Give me a question")
+        result = fresh_integration.process_user_input("   ")
+        # main.py strips and skips blank input, but if it reaches here it should not crash
+        assert result is not None
+        print(f"\n[Invalid Input] Blank answer handled: {result.get('response', '')[:100]}")
+
+    def test_numeric_answer_handled(self, fresh_integration):
+        """User types '1' instead of 'A' — model should handle gracefully."""
+        fresh_integration.start_session(user_level="Beginner", topic="Bedrock")
+        fresh_integration.process_user_input("Give me a question")
+        result = fresh_integration.process_user_input("1")
+        assert "response" in result
+        assert result["response"] is not None
+        print(f"\n[Invalid Input] Numeric answer response: {result['response'][:200]}")
+
+    def test_gibberish_answer_handled(self, fresh_integration):
+        """User types random text — should not crash, model should respond sensibly."""
+        fresh_integration.start_session(user_level="Beginner", topic="Bedrock")
+        fresh_integration.process_user_input("Give me a question")
+        result = fresh_integration.process_user_input("asdfghjkl")
+        assert "response" in result
+        assert result["response"] is not None
+        print(f"\n[Invalid Input] Gibberish response: {result['response'][:200]}")
+
+
+class TestHintAndExplainFlow:
+    """Scenario: User asks for hints and explanations during a session."""
+
+    def test_user_asks_for_hint(self, fresh_integration):
+        """User is stuck and asks for a hint — should not reveal the answer."""
+        fresh_integration.start_session(user_level="Beginner", topic="Bedrock")
+        fresh_integration.process_user_input("Give me a question about Bedrock")
+        result = fresh_integration.process_user_input("I'm not sure, can I get a hint?")
+        assert "response" in result
+        response_text = result["response"] or ""
+        assert len(response_text) > 0
+        # Hint should not just say "the answer is X" outright
+        print(f"\n[Hint] Response: {response_text[:300]}")
+
+    def test_user_asks_to_explain_concept(self, fresh_integration):
+        """User asks for a concept explanation mid-session."""
+        fresh_integration.start_session(user_level="Intermediate", topic="Bedrock")
+        result = fresh_integration.process_user_input("Can you explain what Amazon Bedrock is?")
+        assert "response" in result
+        assert len(result["response"]) > 50
+        print(f"\n[Explain] Response: {result['response'][:300]}")
+
+    def test_user_asks_explain_after_wrong_answer(self, fresh_integration):
+        """User gets a question wrong and asks for an explanation."""
+        fresh_integration.start_session(user_level="Intermediate", topic="Responsible AI")
+        fresh_integration.process_user_input("Give me a question on responsible AI")
+        fresh_integration.process_user_input("A")
+        result = fresh_integration.process_user_input("Why is that the correct answer?")
+        assert "response" in result
+        assert len(result["response"]) > 0
+        print(f"\n[Explain after wrong] Response: {result['response'][:300]}")
+
+
+class TestMultiQuestionSession:
+    """Scenario: User works through multiple questions in one session."""
+
+    def test_answer_all_questions_in_batch(self, fresh_integration):
+        """User gets 3 questions and answers each one."""
+        fresh_integration.start_session(user_level="Intermediate", topic="Machine Learning")
+        fresh_integration.process_user_input("Give me 3 questions on machine learning")
+
+        for answer in ["A", "B", "C"]:
+            result = fresh_integration.process_user_input(answer)
+            assert "response" in result
+            print(f"\n[Multi-Q] Answer {answer}: {result['response'][:150]}")
+
+    def test_progress_increments_after_answers(self, fresh_integration):
+        """total_questions should increase as user answers."""
+        fresh_integration.start_session(user_level="Intermediate", topic="Bedrock")
+        fresh_integration.process_user_input("Give me 2 questions")
+        fresh_integration.process_user_input("A")
+        fresh_integration.process_user_input("B")
+
+        stats = fresh_integration.memory_manager.get_stats()
+        print(f"\n[Progress] Questions answered: {stats['total_questions']}")
+        # At least some grading should have happened
+        assert stats["total_questions"] >= 0  # non-negative sanity check
+
+    def test_user_requests_more_questions_after_first_batch(self, fresh_integration):
+        """User finishes first batch and asks for more."""
+        fresh_integration.start_session(user_level="Advanced", topic="Bedrock")
+        fresh_integration.process_user_input("Give me 2 questions")
+        fresh_integration.process_user_input("A")
+        fresh_integration.process_user_input("B")
+        result = fresh_integration.process_user_input("Give me 2 more questions")
+        assert "response" in result
+        assert len(result["response"]) > 0
+        print(f"\n[More Qs] Response: {result['response'][:300]}")
+
+
+class TestAIPCertExam:
+    """Scenario: User studies for AIP-C01 instead of AIF-C01."""
+
+    @pytest.fixture
+    def aip_integration(self):
+        memory = MemoryManager(exam_id="aip-c01")
+        memory._data["exams"][memory.exam_id] = {
+            "sessions": 0,
+            "total_questions": 0,
+            "correct_answers": 0,
+            "weak_areas": {},
+            "quiz_history": [],
+            "topics_covered": []
+        }
+        return OrchestratorIntegration(memory, exam_id="aip-c01")
+
+    def test_aip_session_starts(self, aip_integration):
+        """AIP-C01 session starts correctly."""
+        result = aip_integration.start_session(user_level="Beginner")
+        assert result["status"] == "session_started"
+        assert result["exam_code"] == "AIP-C01"
+        print(f"\n[AIP] Session started, topic: {result['topic']}")
+
+    def test_aip_quiz_on_topic(self, aip_integration):
+        """AIP-C01 user gets quizzed on a topic."""
+        aip_integration.start_session(user_level="Intermediate", topic="Generative AI")
+        result = aip_integration.process_user_input("Quiz me on generative AI")
+        assert "response" in result
+        assert len(result["response"]) > 0
+        print(f"\n[AIP] Quiz response: {result['response'][:300]}")

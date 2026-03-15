@@ -135,17 +135,27 @@ ANSWERS: [comma-separated correct letters, e.g., "A, C, B, D, A"]
 """
 
     def get_difficulty_level(self, topic):
-        """Determine difficulty based on exam baseline and user's history with topic."""
+        """Determine difficulty based on exam baseline, streak state, and user history."""
         baseline = self._exam_config.get("difficulty_baseline", "Medium")
-        weak_areas = self.memory_manager.memory.get("weak_areas", {})
-        error_count = weak_areas.get(topic, 0)
+        order = ["Easy", "Medium", "Hard"]
+        base_idx = order.index(baseline)
 
-        if error_count == 0:
-            return baseline
-        elif error_count <= 2:
-            return "Easy" if baseline == "Medium" else "Medium"
+        streaks = self.memory_manager.memory.get("streaks", {}).get(topic, {})
+        correct_streak = streaks.get("correct", 0)
+        wrong_streak = streaks.get("wrong", 0)
+
+        if correct_streak >= 3:
+            idx = min(base_idx + 1, 2)
+        elif wrong_streak >= 2:
+            idx = max(base_idx - 1, 0)
         else:
-            return "Medium to Hard" if baseline == "Medium" else "Hard"
+            error_count = self.memory_manager.memory.get("weak_areas", {}).get(topic, 0)
+            if error_count == 0:
+                idx = base_idx
+            else:
+                idx = max(base_idx - 1, 0)
+
+        return order[idx]
 
     def grade_answer_prompt(self, question, user_answer, correct_answer, topic):
         """Generate exam-aware prompt for grading user's answer."""
@@ -199,6 +209,17 @@ Keep response under 30 seconds of speech.
         # Track topics covered
         if topic not in mem["topics_covered"]:
             mem["topics_covered"].append(topic)
+
+        # Update streak counters
+        streaks = mem.setdefault("streaks", {})
+        topic_streak = streaks.setdefault(topic, {"correct": 0, "wrong": 0})
+        incorrect = total - correct
+        if incorrect == 0:
+            topic_streak["correct"] += correct
+            topic_streak["wrong"] = 0
+        else:
+            topic_streak["wrong"] += incorrect
+            topic_streak["correct"] = 0
 
         self.memory_manager.save()
 

@@ -130,6 +130,44 @@ class OrchestratorAgent(Agent):
                         'required': []
                     }
                 }
+            },
+            'explain_concept': {
+                'description': 'Explain a concept in depth for the current exam',
+                'inputSchema': {
+                    'json': {
+                        'type': 'object',
+                        'properties': {
+                            'concept': {
+                                'type': 'string',
+                                'description': 'Concept or term to explain'
+                            },
+                            'context': {
+                                'type': 'string',
+                                'description': 'Optional: related question or quiz context'
+                            }
+                        },
+                        'required': ['concept']
+                    }
+                }
+            },
+            'get_hint': {
+                'description': 'Get a hint for a quiz question without revealing the answer',
+                'inputSchema': {
+                    'json': {
+                        'type': 'object',
+                        'properties': {
+                            'question': {
+                                'type': 'string',
+                                'description': 'The quiz question the student is stuck on'
+                            },
+                            'topic': {
+                                'type': 'string',
+                                'description': 'Topic of the question'
+                            }
+                        },
+                        'required': ['question', 'topic']
+                    }
+                }
             }
         }
         
@@ -226,15 +264,30 @@ Start by generating 3-5 quiz questions on {topic} at {user_level} difficulty lev
             Processing result
         """
         user_input = task.get('user_input', '')
+        exam_name = task.get('exam_name', 'AWS Certified AI Practitioner')
+        exam_code = task.get('exam_code', 'AIF-C01')
+        user_level = task.get('user_level', 'Beginner')
+        topic = task.get('topic', 'AWS Services')
         
         self.logger.info("Processing user input", input_length=len(user_input))
         
-        system_prompt = """You are an AI tutoring orchestrator for AWS AI Practitioner certification.
-Use the available tools to:
-1. Generate quiz questions when appropriate
-2. Grade answers using the grade_answer tool
-3. Check weak areas and progress
-4. Provide personalized feedback and recommendations"""
+        system_prompt = f"""You are an AI tutoring orchestrator for the {exam_name} ({exam_code}) certification exam.
+
+Active session context:
+- Exam: {exam_code}
+- User level: {user_level}
+- Current topic: {topic}
+
+Use the available tools to help the student:
+- Call generate_quiz to create questions when the user asks for questions or a quiz
+- Call grade_answer to evaluate an answer the user has submitted
+- Call get_weak_areas or get_progress to show statistics
+- Call explain_concept to explain a topic in depth
+- Call get_hint to give a hint without revealing the answer
+
+IMPORTANT: When the user asks for questions (e.g. "give me 5 questions", "quiz me", "5 min questions"), 
+you MUST call generate_quiz immediately and then present the returned questions to the user.
+Do NOT ask the user to answer questions that haven't been shown yet."""
         
         try:
             result = self._invoke_with_tools(system_prompt, user_input)
@@ -269,16 +322,12 @@ Use the available tools to:
         
         try:
             # Call Bedrock with tool config (circuit breaker for resilience)
+            converse_kwargs = self._build_converse_kwargs(
+                self.conversation_history, self.tool_config, system_prompt
+            )
             response = self.circuit_breaker.call(
                 self.bedrock.converse,
-                modelId=self.model_id,
-                messages=self.conversation_history,
-                system=[{"text": system_prompt}],
-                toolConfig=self.tool_config,
-                inferenceConfig={
-                    "temperature": 0.7,
-                    "maxTokens": 2000
-                }
+                **converse_kwargs
             )
             
             self.logger.debug("Bedrock response received", 
@@ -287,13 +336,14 @@ Use the available tools to:
             # Parse response
             output_content = response['output']['message']['content']
             
-            # Check for tool use
-            tool_use_item = next((c for c in output_content if 'toolUse' in c), None)
+            # Check for tool use — collect ALL tool use blocks (Bedrock requires
+            # a toolResult for every toolUse in the same assistant turn)
+            tool_use_items = [c for c in output_content if 'toolUse' in c]
             
-            if tool_use_item:
-                tool_name = tool_use_item['toolUse']['name']
-                self.logger.info("Tool use detected", tool_name=tool_name)
-                return self._handle_tool_use(tool_use_item['toolUse'], output_content, system_prompt, user_message)
+            if tool_use_items:
+                tool_names = [c['toolUse']['name'] for c in tool_use_items]
+                self.logger.info("Tool use detected", tool_names=tool_names, count=len(tool_use_items))
+                return self._handle_tool_use_batch(tool_use_items, output_content, system_prompt, user_message)
             
             # No tool use, return text response
             text_response = next((c['text'] for c in output_content if 'text' in c), None)
@@ -345,7 +395,9 @@ Use the available tools to:
             'generate_quiz': 'TutorAgent',
             'grade_answer': 'GraderAgent',
             'get_weak_areas': 'MemoryAgent',
-            'get_progress': 'MemoryAgent'
+            'get_progress': 'MemoryAgent',
+            'explain_concept': 'ExplainAgent',
+            'get_hint': 'HintAgent',
         }
         agent_name = agent_names.get(tool_name, 'Agent')
 
@@ -393,16 +445,12 @@ Use the available tools to:
         
         try:
             # Continue conversation with tool result (circuit breaker for resilience)
+            converse_kwargs = self._build_converse_kwargs(
+                self.conversation_history, self.tool_config, system_prompt
+            )
             response = self.circuit_breaker.call(
                 self.bedrock.converse,
-                modelId=self.model_id,
-                messages=self.conversation_history,
-                system=[{"text": system_prompt}],
-                toolConfig=self.tool_config,
-                inferenceConfig={
-                    "temperature": 0.7,
-                    "maxTokens": 2000
-                }
+                **converse_kwargs
             )
             
             # Parse final response
@@ -434,7 +482,137 @@ Use the available tools to:
         except Exception as e:
             self.logger.error("Failed to continue conversation after tool use", error=str(e))
             raise
-    
+
+    def _handle_tool_use_batch(self, tool_use_items: List[Dict[str, Any]], output_content: List[Dict[str, Any]],
+                               system_prompt: str, user_message: str) -> Dict[str, Any]:
+        """
+        Handle multiple tool use blocks in a single assistant turn.
+
+        Bedrock requires a toolResult for every toolUse returned in the same
+        assistant message. This method executes all tools and sends all results
+        back in one user turn before continuing the conversation.
+        """
+        agent_names = {
+            'generate_quiz': 'TutorAgent',
+            'grade_answer': 'GraderAgent',
+            'get_weak_areas': 'MemoryAgent',
+            'get_progress': 'MemoryAgent',
+            'explain_concept': 'ExplainAgent',
+            'get_hint': 'HintAgent',
+        }
+
+        tool_results_content = []
+        last_tool_name = None
+        last_tool_args = {}
+        last_tool_result = None
+        last_tool_status = 'success'
+
+        for item in tool_use_items:
+            tool_use = item['toolUse']
+            tool_name = tool_use['name']
+            tool_args = tool_use.get('input') or {}
+            tool_use_id = tool_use['toolUseId']
+            agent_name = agent_names.get(tool_name, 'Agent')
+
+            if tool_name not in self.tools:
+                tool_result = f"Error: Tool '{tool_name}' not registered"
+                tool_status = 'error'
+                self.logger.error("Tool not registered", tool_name=tool_name)
+            else:
+                try:
+                    print(f"\n[{agent_name} working...]")
+                    tool_result = self.tools[tool_name](**tool_args)
+                    tool_status = 'success'
+                    print(f"[{agent_name} complete]")
+                    self.logger.info("Tool executed successfully", tool_name=tool_name)
+                except Exception as e:
+                    tool_result = f"Error executing {tool_name}: {str(e)}"
+                    tool_status = 'error'
+                    print(f"[{agent_name} error]")
+                    self.logger.error("Tool execution failed", tool_name=tool_name, error=str(e))
+
+            tool_results_content.append({
+                'toolResult': {
+                    'toolUseId': tool_use_id,
+                    'content': [{"text": str(tool_result)}],
+                    'status': tool_status
+                }
+            })
+
+            # Track last tool for return value (primary tool)
+            last_tool_name = tool_name
+            last_tool_args = tool_args
+            last_tool_result = tool_result
+            last_tool_status = tool_status
+
+        # Add assistant turn (with all toolUse blocks) to history
+        self.conversation_history.append({
+            "role": "assistant",
+            "content": output_content
+        })
+
+        # Add all toolResults in a single user turn
+        self.conversation_history.append({
+            "role": "user",
+            "content": tool_results_content
+        })
+
+        self.logger.debug("Continuing conversation with batch tool results",
+                         tool_count=len(tool_use_items),
+                         conversation_length=len(self.conversation_history))
+
+        try:
+            converse_kwargs = self._build_converse_kwargs(
+                self.conversation_history, self.tool_config, system_prompt
+            )
+            response = self.circuit_breaker.call(
+                self.bedrock.converse,
+                **converse_kwargs
+            )
+
+            final_content = response['output']['message']['content']
+            final_text = next((c['text'] for c in final_content if 'text' in c), None)
+
+            if final_text:
+                final_text = re.sub(r'<thinking>.*?</thinking>', '', final_text, flags=re.DOTALL).strip()
+
+            self.logger.info("Final response generated after batch tool use",
+                            response_length=len(final_text) if final_text else 0)
+
+            self.conversation_history.append({
+                "role": "assistant",
+                "content": final_content
+            })
+
+            return {
+                'type': 'tool_response',
+                'tool_name': last_tool_name,
+                'tool_args': last_tool_args,
+                'tool_result': last_tool_result,
+                'tool_status': last_tool_status,
+                'response': final_text,
+                'tool_used': True
+            }
+        except Exception as e:
+            self.logger.error("Failed to continue conversation after tool use", error=str(e))
+            raise
+
+    def _build_converse_kwargs(self, messages: List[Dict], tools: Dict, system_prompt: str) -> Dict[str, Any]:
+        """Build kwargs for bedrock.converse(), conditionally adding guardrailConfig."""
+        kwargs = {
+            'modelId': self.model_id,
+            'messages': messages,
+            'system': [{'text': system_prompt}],
+            'toolConfig': tools,
+            'inferenceConfig': {'temperature': 0.7, 'maxTokens': 2000},
+        }
+        if config.guardrail_id:
+            kwargs['guardrailConfig'] = {
+                'guardrailIdentifier': config.guardrail_id,
+                'guardrailVersion': config.guardrail_version,
+            }
+        return kwargs
+
     def register_tool(self, tool_name: str, tool_func: Callable) -> None:
         """
         Register a tool for use by the orchestrator

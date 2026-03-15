@@ -60,6 +60,12 @@ class Config:
     exam: str = field(
         default_factory=lambda: os.getenv("EXAM", DEFAULT_EXAM).lower()
     )
+    guardrail_id: str = field(
+        default_factory=lambda: os.getenv("GUARDRAIL_ID", "")
+    )
+    guardrail_version: str = field(
+        default_factory=lambda: os.getenv("GUARDRAIL_VERSION", "DRAFT")
+    )
 
 
 # Module-level singleton — import this everywhere

@@ -50,22 +50,23 @@ These fixtures are in `tests/conftest.py` as `bedrock_response_text` and `bedroc
 
 ## MemoryManager Mock Pattern
 
-After Phase 2, `MemoryManager.memory` is a `@property`. The `conftest.py` mock must reflect this:
+After Phase 2, `MemoryManager.memory` is a `@property`. In tests, use a **plain dict** assigned directly — do NOT use `PropertyMock`.
+
+**Why**: `PropertyMock` breaks in-place mutation. `mock.memory['sessions'] += 1` silently fails because each access returns a fresh dict copy, so the increment is discarded. This would cause 85+ tests to pass but give wrong results.
 
 ```python
 @pytest.fixture
 def mock_memory_manager():
     mock = Mock()
     mock.exam_id = "aif-c01"
-    # memory is a property returning a dict — use PropertyMock
-    type(mock).memory = PropertyMock(return_value={
-        'sessions': 1,
-        'total_questions': 10,
-        'correct_answers': 8,
+    mock.memory = {          # Plain dict — NOT PropertyMock
+        'sessions': 1,       # Do NOT use: type(mock).memory = PropertyMock(...)
+        'total_questions': 10,   # PropertyMock breaks in-place mutation:
+        'correct_answers': 8,    # mock.memory['sessions'] += 1 silently fails
         'weak_areas': {'Bedrock': 2, 'Lambda': 1},
         'topics_covered': ['Bedrock', 'Lambda'],
         'quiz_history': []
-    })
+    }
     mock.save = Mock()
     mock.get_stats = Mock(return_value={
         'exam_id': 'aif-c01',
@@ -80,6 +81,8 @@ def mock_memory_manager():
     })
     return mock
 ```
+
+**Do NOT add `"streaks"` to this fixture** — production code uses `setdefault("streaks", {})` which handles the missing key safely.
 
 ## TutoringEngine in Tests
 

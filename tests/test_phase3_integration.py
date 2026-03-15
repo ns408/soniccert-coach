@@ -411,3 +411,65 @@ class TestToolExecution:
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+class TestPhase3ToolRegistration:
+    """Phase 3: verify ExplainAgent and HintAgent tools are wired in."""
+
+    def _make_integration(self, mock_bedrock):
+        mock_mm = Mock()
+        mock_mm.memory = {
+            'sessions': 0, 'total_questions': 0, 'correct_answers': 0,
+            'weak_areas': {}, 'topics_covered': [], 'quiz_history': [],
+        }
+        mock_mm.save = Mock()
+        from src.orchestrator_integration import OrchestratorIntegration
+        return OrchestratorIntegration(mock_mm, mock_bedrock)
+
+    @patch('boto3.client')
+    def test_explain_concept_tool_registered(self, mock_boto_client):
+        """'explain_concept' is registered in orchestrator.tools."""
+        mock_bedrock = Mock()
+        mock_boto_client.return_value = mock_bedrock
+        integration = self._make_integration(mock_bedrock)
+        assert 'explain_concept' in integration.orchestrator.tools
+
+    @patch('boto3.client')
+    def test_get_hint_tool_registered(self, mock_boto_client):
+        """'get_hint' is registered in orchestrator.tools."""
+        mock_bedrock = Mock()
+        mock_boto_client.return_value = mock_bedrock
+        integration = self._make_integration(mock_bedrock)
+        assert 'get_hint' in integration.orchestrator.tools
+
+    @patch('boto3.client')
+    def test_explain_concept_tool_calls_agent(self, mock_boto_client):
+        """_explain_concept_tool delegates to explain_agent with correct exam context."""
+        mock_bedrock = Mock()
+        mock_boto_client.return_value = mock_bedrock
+        integration = self._make_integration(mock_bedrock)
+
+        integration.explain_agent.invoke = Mock(return_value={'explanation': 'test', 'exam_code': 'AIF-C01'})
+        integration._explain_concept_tool('RAG')
+
+        integration.explain_agent.invoke.assert_called_once()
+        call_task = integration.explain_agent.invoke.call_args[0][0]
+        assert call_task['concept'] == 'RAG'
+        assert call_task['exam_name'] == integration.exam_config['display_name']
+        assert call_task['exam_code'] == integration.exam_config['code']
+
+    @patch('boto3.client')
+    def test_get_hint_tool_calls_agent(self, mock_boto_client):
+        """_get_hint_tool delegates to hint_agent with correct exam context."""
+        mock_bedrock = Mock()
+        mock_boto_client.return_value = mock_bedrock
+        integration = self._make_integration(mock_bedrock)
+
+        integration.hint_agent.invoke = Mock(return_value={'hint': 'think about retrieval'})
+        integration._get_hint_tool('What is RAG?', 'RAG patterns')
+
+        integration.hint_agent.invoke.assert_called_once()
+        call_task = integration.hint_agent.invoke.call_args[0][0]
+        assert call_task['question'] == 'What is RAG?'
+        assert call_task['topic'] == 'RAG patterns'
+        assert call_task['exam_code'] == integration.exam_config['code']

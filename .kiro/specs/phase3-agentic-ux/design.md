@@ -1,8 +1,8 @@
-# Phase 3 Design: Agentic UX & Exam Expansion
+# Phase 3 Design: Agentic UX & Input Safety
 
 ## Architecture Changes
 
-Phase 3 adds two new agents, one new module, one new syllabus, and one data field. No existing agents are replaced. The orchestrator tool registry grows from 4 to 6 tools.
+Phase 3 adds two new agents, one new module, guardrails wiring, and streak state. No existing agents are replaced. The orchestrator tool registry grows from 4 to 6 tools.
 
 ```
 OrchestratorAgent (Nova Lite)
@@ -18,10 +18,11 @@ Files changed or added:
 
 | File | Change |
 |------|--------|
-| `syllabi/oracle_genai_professional.json` | NEW — Oracle GenAI Professional syllabus |
-| `src/config.py` | Add `oracle-genai-pro` to `SUPPORTED_EXAMS` |
+| `src/config.py` | Add `guardrail_id`, `guardrail_version` fields |
+| `.env.example` | Add `GUARDRAIL_ID`, `GUARDRAIL_VERSION` entries |
+| `src/agents/orchestrator_agent.py` | Pass `guardrailConfig` to `bedrock.converse()` when set |
 | `src/cache.py` | Add streak fields to `_default_exam_memory`; update `seed_demo_data` |
-| `src/tutoring.py` | Update `get_difficulty_level()` for streak state; update `record_quiz_result()` to return domain |
+| `src/tutoring.py` | Update `get_difficulty_level()` for streak state; update `record_quiz_result()` |
 | `src/agents/explain_agent.py` | NEW |
 | `src/agents/hint_agent.py` | NEW |
 | `src/agents/__init__.py` | Export new agents |
@@ -29,98 +30,62 @@ Files changed or added:
 | `src/report.py` | NEW — `render_session_report()` |
 | `src/main.py` | Call `render_session_report()` at session end |
 | `demo.py` | Add ExplainAgent demonstration block |
+| `README.md` | Add Guardrails setup section + vision/roadmap section |
 | `tests/test_phase3_agents.py` | NEW — ExplainAgent, HintAgent unit tests |
 | `tests/test_phase3_integration.py` | Extend — new tool registration checks |
 | `tests/test_phase3_report.py` | NEW — session report rendering tests |
 | `tests/test_phase3_streak.py` | NEW — adaptive difficulty streak tests |
-| `tests/test_phase3_oracle.py` | NEW — Oracle GenAI syllabus + integration tests |
+| `tests/test_phase3_guardrails.py` | NEW — guardrail config wiring tests |
 
 ---
 
-## 1. Oracle GenAI Professional Syllabus
+## 1. Bedrock Guardrails
 
-### File: `syllabi/oracle_genai_professional.json`
-
-Follow the exact same JSON schema as `aws_ai_practitioner.json`. Use the official `1Z0-1127-24` exam guide domain percentages:
-
-```json
-{
-  "exam_code": "1Z0-1127-24",
-  "exam_name": "Oracle Cloud Infrastructure 2024 Generative AI Professional",
-  "domains": [
-    {
-      "name": "AI Concepts and LLM Fundamentals",
-      "weight": 0.20,
-      "topics": [
-        "Generative AI concepts and capabilities",
-        "Large Language Models (LLMs) and transformer architecture",
-        "Prompt engineering fundamentals",
-        "Model training and fine-tuning basics",
-        "Embeddings and vector representations",
-        "Tokenization and context windows",
-        "Model evaluation metrics (perplexity, BLEU, ROUGE)"
-      ]
-    },
-    {
-      "name": "OCI Generative AI Service",
-      "weight": 0.35,
-      "topics": [
-        "OCI Generative AI service overview and architecture",
-        "Pretrained foundational models on OCI",
-        "Custom model fine-tuning on OCI",
-        "Dedicated AI clusters and hosting",
-        "OCI Generative AI API and SDK usage",
-        "Batch inference and on-demand inference",
-        "Model versioning and lifecycle management",
-        "Cost management for OCI GenAI"
-      ]
-    },
-    {
-      "name": "LLM Application Development",
-      "weight": 0.25,
-      "topics": [
-        "Retrieval Augmented Generation (RAG) architecture",
-        "Semantic search and vector databases",
-        "OCI OpenSearch and vector indexing",
-        "LangChain integration with OCI",
-        "Advanced prompt engineering techniques",
-        "Agent-based application design",
-        "Chunking strategies for document processing",
-        "Reranking and hybrid search"
-      ]
-    },
-    {
-      "name": "Responsible AI and Governance",
-      "weight": 0.20,
-      "topics": [
-        "AI ethics principles and bias mitigation",
-        "Model evaluation and monitoring in production",
-        "Hallucination detection and mitigation",
-        "Security and privacy for GenAI applications",
-        "OCI compliance and governance frameworks",
-        "Explainability and transparency requirements",
-        "Content moderation and safety guardrails",
-        "Cost optimization for GenAI workloads"
-      ]
-    }
-  ]
-}
-```
-
-### `src/config.py` addition
+### `src/config.py` additions
 
 ```python
-"oracle-genai-pro": {
-    "syllabus_id": "oracle_genai_professional",
-    "display_name": "OCI 2024 Generative AI Professional",
-    "code": "1Z0-1127-24",
-    "difficulty_baseline": "Medium",
-},
+guardrail_id: str = field(
+    default_factory=lambda: os.getenv("GUARDRAIL_ID", "")
+)
+guardrail_version: str = field(
+    default_factory=lambda: os.getenv("GUARDRAIL_VERSION", "DRAFT")
+)
 ```
 
-No other code changes required — `validate_exam_id`, `select_exam()`, `MemoryManager`, and `TutoringEngine` already handle any entry in `SUPPORTED_EXAMS` generically.
+### `.env.example` additions
 
-**Strategic rationale**: Oracle is the only non-AWS exam — it proves the system is cloud-agnostic, which is a stronger extensibility signal to judges than adding a third AWS certification.
+```bash
+# Optional: Bedrock Guardrails for input safety
+# Create a Guardrail in the AWS Console → Bedrock → Guardrails
+# Protects against: prompt injection, topic deviation, harmful content
+GUARDRAIL_ID=
+GUARDRAIL_VERSION=DRAFT
+```
+
+### `OrchestratorAgent` wiring
+
+In `_invoke_with_tools()` (and any other `bedrock.converse()` call):
+
+```python
+def _build_converse_kwargs(self, messages, tools, system_prompt):
+    kwargs = {
+        'modelId': self.model_id,
+        'messages': messages,
+        'system': [{'text': system_prompt}],
+        'toolConfig': tools,
+        'inferenceConfig': {'temperature': 0.7, 'maxTokens': 2000},
+    }
+    if config.guardrail_id:
+        kwargs['guardrailConfig'] = {
+            'guardrailIdentifier': config.guardrail_id,
+            'guardrailVersion': config.guardrail_version,
+        }
+    return kwargs
+```
+
+### Key constraint: Do NOT break when `GUARDRAIL_ID` is unset
+
+`config.guardrail_id` defaults to `""` (falsy). The `if config.guardrail_id:` guard ensures zero-impact on existing behaviour and the existing 85 tests.
 
 ---
 
@@ -182,7 +147,7 @@ def _explain_concept_tool(self, concept: str, context: str = '') -> dict:
     })
 ```
 
-### Orchestrator tool definition (in `_build_tool_config`)
+### Orchestrator tool definition
 
 ```python
 'explain_concept': {
@@ -242,25 +207,6 @@ class HintAgent(Agent):
         return {'hint': text}
 ```
 
-### OrchestratorIntegration wiring
-
-```python
-# In __init__:
-self.hint_agent = HintAgent(bedrock_client)
-
-# In _register_tools():
-self.orchestrator.register_tool('get_hint', self._get_hint_tool)
-
-# Tool implementation:
-def _get_hint_tool(self, question: str, topic: str) -> dict:
-    return self.hint_agent.invoke({
-        'type': 'get_hint',
-        'question': question,
-        'topic': topic,
-        'exam_code': self.exam_config['code'],
-    })
-```
-
 ---
 
 ## 4. Rich Session Report
@@ -275,11 +221,9 @@ from collections import defaultdict
 
 
 def render_session_report(summary: dict, console: Console) -> None:
-    """Render end-of-session report using rich."""
     answers = summary.get('answers', [])
     exam_code = summary.get('exam_code', 'Unknown')
 
-    # Collect domain stats from quiz_history
     domain_stats = defaultdict(lambda: {'questions': 0, 'correct': 0})
     for answer in answers:
         domain = answer.get('domain', 'Unknown')
@@ -291,7 +235,6 @@ def render_session_report(summary: dict, console: Console) -> None:
     total_c = sum(d['correct'] for d in domain_stats.values())
     accuracy = (total_c / total_q * 100) if total_q > 0 else 0
 
-    # Summary panel
     weak_areas = summary.get('weak_areas', {})
     top_weak = max(weak_areas, key=weak_areas.get) if weak_areas else None
     weak_line = f"Focus area: {top_weak}" if top_weak else "No weak areas yet — keep going!"
@@ -306,12 +249,9 @@ def render_session_report(summary: dict, console: Console) -> None:
     ))
 
     if total_q < 3:
-        console.print(
-            "[dim]Answer at least 3 questions to see your domain breakdown.[/dim]"
-        )
+        console.print("[dim]Answer at least 3 questions to see your domain breakdown.[/dim]")
         return
 
-    # Domain breakdown table
     table = Table(title="Domain Breakdown", show_lines=True)
     table.add_column("Domain", style="cyan", no_wrap=False)
     table.add_column("Questions", justify="right")
@@ -323,55 +263,9 @@ def render_session_report(summary: dict, console: Console) -> None:
         c = stats['correct']
         pct = c / q * 100 if q > 0 else 0
         colour = "green" if pct >= 70 else "red"
-        table.add_row(
-            domain, str(q), str(c),
-            f"[{colour}]{pct:.0f}%[/{colour}]"
-        )
+        table.add_row(domain, str(q), str(c), f"[{colour}]{pct:.0f}%[/{colour}]")
 
     console.print(table)
-```
-
-### Changes to `OrchestratorIntegration`
-
-The `_grade_answer_tool` currently writes to `quiz_history` indirectly via weak_areas. It needs to also record:
-
-```python
-# After grading, append to quiz_history
-domain = self.tutoring_engine.get_topic_domain(topic)
-self.memory_manager.memory.setdefault('quiz_history', []).append({
-    'topic': topic,
-    'domain': domain,
-    'correct': result.get('correct', False),
-})
-```
-
-The session `answers` list (in `current_session`) should also track `correct` and `domain` so `render_session_report` can use it:
-
-```python
-self.current_session['answers'].append({
-    'input': user_input,
-    'response': result,
-    'correct': result.get('tool_result', {}).get('correct', False) if result.get('type') == 'tool_response' else None,
-    'domain': None,  # populated by grade_answer_tool path
-})
-```
-
-Simplest approach: pass domain-tagged answer data in `end_session()` summary using memory's `quiz_history` for the current session (slice from start of session by index).
-
-### Changes to `src/main.py`
-
-Replace the plain-text session end block:
-
-```python
-# Before (plain text):
-print(f"Questions answered: {summary.get('answers_count', 0)}")
-
-# After (rich report):
-from src.report import render_session_report
-summary['exam_code'] = integration.exam_config['code']
-summary['weak_areas'] = integration.memory_manager.memory.get('weak_areas', {})
-summary['answers'] = integration.memory_manager.memory.get('quiz_history', [])[-summary.get('answers_count', 0):]
-render_session_report(summary, console)
 ```
 
 ---
@@ -381,16 +275,7 @@ render_session_report(summary, console)
 ### Memory schema addition (in `_default_exam_memory`)
 
 ```python
-def _default_exam_memory(self) -> dict:
-    return {
-        "sessions": 0,
-        "total_questions": 0,
-        "correct_answers": 0,
-        "weak_areas": {},
-        "topics_covered": [],
-        "quiz_history": [],
-        "streaks": {}   # NEW: {"topic": {"correct": 0, "wrong": 0}}
-    }
+"streaks": {}   # {"topic": {"correct": 0, "wrong": 0}}
 ```
 
 ### `TutoringEngine.get_difficulty_level()` update
@@ -410,75 +295,38 @@ def get_difficulty_level(self, topic: str) -> str:
     elif wrong_streak >= 2:
         idx = max(base_idx - 1, 0)
     else:
-        # Fall back to weak-area logic
         error_count = self.memory_manager.memory.get("weak_areas", {}).get(topic, 0)
         if error_count == 0:
             idx = base_idx
-        elif error_count <= 2:
-            idx = max(base_idx - 1, 0)
         else:
             idx = max(base_idx - 1, 0)
 
     return order[idx]
 ```
 
-### `TutoringEngine.record_quiz_result()` update
+### `record_quiz_result()` streak tracking
 
-After recording correct/incorrect, update streaks:
-
+After existing logic, update streaks dict:
 ```python
-def record_quiz_result(self, topic: str, correct: int, total: int) -> None:
-    # ... existing logic ...
-
-    streaks = self.memory_manager.memory.setdefault("streaks", {})
-    topic_streak = streaks.setdefault(topic, {"correct": 0, "wrong": 0})
-
-    incorrect = total - correct
-    if incorrect == 0:
-        topic_streak["correct"] += correct
-        topic_streak["wrong"] = 0          # reset wrong streak on any correct
-    else:
-        topic_streak["wrong"] += incorrect
-        topic_streak["correct"] = 0        # reset correct streak on any wrong
-```
-
-### Difficulty indicator in `_generate_quiz_tool`
-
-```python
-def _generate_quiz_tool(self, topic, difficulty='Medium', num_questions=5):
-    # Compute effective difficulty via TutoringEngine
-    effective = self.tutoring_engine.get_difficulty_level(topic)
-    if effective != difficulty:
-        arrow = "↑" if ["Easy","Medium","Hard"].index(effective) > ["Easy","Medium","Hard"].index(difficulty) else "↓"
-        print(f"[Difficulty {arrow} {effective}]")
-        difficulty = effective
-    # ... rest unchanged
+streaks = self.memory_manager.memory.setdefault("streaks", {})
+topic_streak = streaks.setdefault(topic, {"correct": 0, "wrong": 0})
+incorrect = total - correct
+if incorrect == 0:
+    topic_streak["correct"] += correct
+    topic_streak["wrong"] = 0
+else:
+    topic_streak["wrong"] += incorrect
+    topic_streak["correct"] = 0
 ```
 
 ---
 
 ## Key Constraints
 
-### Do not break existing tests
-
-- `_default_exam_memory()` now includes `"streaks": {}`. Existing tests that check `mm.memory["sessions"]` etc. are unaffected.
-- `record_quiz_result()` signature is unchanged — only internal logic is extended.
-- `conftest.py` mock `memory` dict does not need `"streaks"` added — `streaks.setdefault` handles missing key safely.
-
-### Agent base class
-
-All new agents follow the same `Agent` base class pattern as `TutorAgent` / `GraderAgent`:
-- Call `super().__init__(model_id, bedrock_client)`
-- `self.bedrock` is the Bedrock client (set by base class)
-- Call `self.bedrock.converse(...)` directly (no circuit breaker needed for leaf agents — only the orchestrator uses it)
-
-### Imports in `src/agents/__init__.py`
-
-Add:
-```python
-from src.agents.explain_agent import ExplainAgent
-from src.agents.hint_agent import HintAgent
-```
+- `_default_exam_memory()` gains `"streaks": {}`. Existing tests that check `mm.memory["sessions"]` are unaffected.
+- `conftest.py` mock `memory` dict does NOT need `"streaks"` — `setdefault` handles it gracefully.
+- All new agents follow the existing `Agent` base class pattern exactly.
+- `GUARDRAIL_ID` unset = zero code path change = 85 existing tests continue to pass unchanged.
 
 ---
 
@@ -487,17 +335,13 @@ from src.agents.hint_agent import HintAgent
 ```
 User: "explain RAG"
   → OrchestratorIntegration.process_user_input("explain RAG")
-    → OrchestratorAgent._invoke_with_tools(system_prompt, "explain RAG")
-      → Bedrock: model decides to call explain_concept(concept="RAG")
+    → OrchestratorAgent._invoke_with_tools(...)
+      → Bedrock: model calls explain_concept(concept="RAG")
         → _handle_tool_use: print "[ExplainAgent working...]"
           → _explain_concept_tool(concept="RAG")
             → ExplainAgent.invoke({concept: "RAG", exam_name: ..., exam_code: ...})
-              → Bedrock Nova Pro: generates explanation
-            → returns {explanation: "...", exam_code: "AIF-C01"}
         → print "[ExplainAgent complete]"
-      → Bedrock: formats explanation as assistant response
-    → returns {type: "tool_response", tool_name: "explain_concept", response: "..."}
-  → main.py: print "Assistant (used explain_concept): ..."
+      → Bedrock: formats explanation as response
 ```
 
 ---
@@ -506,8 +350,8 @@ User: "explain RAG"
 
 | File | What it tests |
 |------|---------------|
-| `tests/test_phase3_agents.py` | ExplainAgent prompt format, HintAgent response, both agents' task routing |
-| `tests/test_phase3_report.py` | `render_session_report()` with mock data: domain table rows, <3 questions fallback, panel border colour |
-| `tests/test_phase3_streak.py` | `get_difficulty_level()` with streak state; escalation/drop thresholds; streak reset on topic change |
-| `tests/test_phase3_oracle.py` | Oracle GenAI syllabus: 4 domains, weights sum, `validate_exam_id("oracle-genai-pro")`, OrchestratorIntegration with oracle-genai-pro |
+| `tests/test_phase3_agents.py` | ExplainAgent prompt format, HintAgent response, task routing |
+| `tests/test_phase3_report.py` | `render_session_report()` with mock data, <3 questions fallback, border colour |
+| `tests/test_phase3_streak.py` | `get_difficulty_level()` with streak state, escalation/drop thresholds, reset on topic change |
+| `tests/test_phase3_guardrails.py` | `guardrailConfig` present when `GUARDRAIL_ID` set; absent when unset |
 | `tests/test_phase3_integration.py` (extend) | `explain_concept` and `get_hint` in `orchestrator.tools`; ExplainAgent + HintAgent in integration |

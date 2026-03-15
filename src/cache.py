@@ -238,6 +238,7 @@ class MemoryManager:
             "weak_areas": {},
             "topics_covered": [],
             "quiz_history": [],
+            "streaks": {},
         }
 
     # ------------------------------------------------------------------

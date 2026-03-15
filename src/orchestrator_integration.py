@@ -8,6 +8,8 @@ from src.agents.orchestrator_agent import OrchestratorAgent
 from src.agents.tutor_agent import TutorAgent
 from src.agents.grader_agent import GraderAgent
 from src.agents.memory_agent import MemoryAgent
+from src.agents.explain_agent import ExplainAgent
+from src.agents.hint_agent import HintAgent
 from src.tutoring import TutoringEngine
 from src.config import SUPPORTED_EXAMS, validate_exam_id
 from src.logger import get_logger
@@ -39,6 +41,8 @@ class OrchestratorIntegration:
         self.grader = GraderAgent(bedrock_client)
         self.memory_agent = MemoryAgent(memory_manager)   # renamed from self.memory
         self.orchestrator = OrchestratorAgent(bedrock_client)
+        self.explain_agent = ExplainAgent(bedrock_client)
+        self.hint_agent = HintAgent(bedrock_client)
 
         # Initialize tutoring engine with exam context
         self.tutoring_engine = TutoringEngine(memory_manager, exam_config=self.exam_config)
@@ -61,6 +65,8 @@ class OrchestratorIntegration:
         self.orchestrator.register_tool('grade_answer', self._grade_answer_tool)
         self.orchestrator.register_tool('get_weak_areas', self._get_weak_areas_tool)
         self.orchestrator.register_tool('get_progress', self._get_progress_tool)
+        self.orchestrator.register_tool('explain_concept', self._explain_concept_tool)
+        self.orchestrator.register_tool('get_hint', self._get_hint_tool)
         self.logger.debug("All tools registered successfully")
 
     def _generate_quiz_tool(self, topic: str, difficulty: str = 'Medium',
@@ -68,10 +74,18 @@ class OrchestratorIntegration:
         """Tool: Generate quiz questions on a topic"""
         self.logger.info("Executing generate_quiz tool", topic=topic,
                          difficulty=difficulty, num_questions=num_questions)
+
+        # Apply streak-based adaptive difficulty
+        effective = self.tutoring_engine.get_difficulty_level(topic)
+        if effective != difficulty:
+            order = ["Easy", "Medium", "Hard"]
+            arrow = "↑" if order.index(effective) > order.index(difficulty) else "↓"
+            print(f"[Difficulty {arrow} {effective}]")
+
         task = {
             'type': 'generate_quiz',
             'topic': topic,
-            'difficulty': difficulty,
+            'difficulty': effective,
             'num_questions': num_questions
         }
         result = self.tutor.invoke(task)
@@ -82,6 +96,26 @@ class OrchestratorIntegration:
                            correct_answer: str, topic: str) -> Dict[str, Any]:
         """Tool: Grade a user's answer"""
         self.logger.info("Executing grade_answer tool", topic=topic)
+
+        # Detect valid options from question text (lines like "A) ...", "B) ...")
+        import re
+        valid_options = re.findall(r'^\s*([A-Ea-e])\)', question, re.MULTILINE)
+        if valid_options:
+            valid_letters = {o.upper() for o in valid_options}
+            # Extract the letter the user chose (e.g. "E", "e)", "E)")
+            answer_match = re.match(r'^\s*([A-Za-z])\b', user_answer.strip())
+            if answer_match:
+                chosen = answer_match.group(1).upper()
+                if chosen not in valid_letters:
+                    return {
+                        'correct': False,
+                        'feedback': (
+                            f"'{chosen}' is not a valid option for this question. "
+                            f"Please choose from: {', '.join(sorted(valid_letters))}."
+                        ),
+                        'invalid_option': True,
+                    }
+
         task = {
             'type': 'grade_answer',
             'question': question,
@@ -104,6 +138,14 @@ class OrchestratorIntegration:
             self.memory_manager.memory['weak_areas'] = weak_areas
             self.logger.debug("Weak area updated", topic=topic)
 
+        # Append to quiz_history with domain for session report
+        domain = self.tutoring_engine.get_topic_domain(topic)
+        self.memory_manager.memory.setdefault('quiz_history', []).append({
+            'topic': topic,
+            'domain': domain,
+            'correct': result.get('correct', False),
+        })
+
         self.memory_manager.save()
         self.logger.debug("grade_answer tool completed successfully")
         return result
@@ -123,6 +165,27 @@ class OrchestratorIntegration:
         result = self.memory_agent.invoke(task)
         self.logger.debug("get_progress tool completed")
         return result
+
+    def _explain_concept_tool(self, concept: str, context: str = '') -> dict:
+        """Tool: Explain a concept in depth for the current exam."""
+        self.logger.info("Executing explain_concept tool", concept=concept)
+        return self.explain_agent.invoke({
+            'type': 'explain_concept',
+            'concept': concept,
+            'exam_name': self.exam_config['display_name'],
+            'exam_code': self.exam_config['code'],
+            'context': context,
+        })
+
+    def _get_hint_tool(self, question: str, topic: str) -> dict:
+        """Tool: Get a hint for a quiz question without revealing the answer."""
+        self.logger.info("Executing get_hint tool", topic=topic)
+        return self.hint_agent.invoke({
+            'type': 'get_hint',
+            'question': question,
+            'topic': topic,
+            'exam_code': self.exam_config['code'],
+        })
 
     def start_session(self, user_level: str = 'Beginner',
                       topic: Optional[str] = None) -> Dict[str, Any]:
@@ -189,7 +252,11 @@ class OrchestratorIntegration:
         try:
             result = self.orchestrator.invoke({
                 'type': 'process_user_input',
-                'user_input': user_input
+                'user_input': user_input,
+                'exam_name': self.exam_config['display_name'],
+                'exam_code': self.exam_config['code'],
+                'user_level': self.current_session.get('user_level', 'Beginner'),
+                'topic': self.current_session.get('topic', ''),
             })
 
             self.current_session['answers'].append({

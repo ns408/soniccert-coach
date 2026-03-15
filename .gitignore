@@ -19,6 +19,12 @@ env/
 .vscode/
 .idea/
 *.swp
+.claude/
+
+# Test artifacts
+.hypothesis/
+.pytest_cache/
+.benchmarks/
 
 # OS
 .DS_Store

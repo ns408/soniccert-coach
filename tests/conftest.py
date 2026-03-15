@@ -23,6 +23,7 @@ def mock_bedrock():
 def mock_memory_manager():
     """Provide a mock memory manager"""
     mock = Mock()
+    mock.exam_id = "aif-c01"
     mock.memory = {
         'sessions': 1,
         'total_questions': 10,

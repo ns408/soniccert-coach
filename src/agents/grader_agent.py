@@ -5,6 +5,7 @@ Uses Amazon Nova Pro for evaluation
 
 from typing import Dict, Any
 from .base import Agent
+from src.config import config
 from src.logger import get_logger
 
 
@@ -12,8 +13,7 @@ class GraderAgent(Agent):
     """Specialized agent for grading answers and providing feedback"""
     
     def __init__(self, bedrock_client=None):
-        # Use Nova Pro for grading
-        super().__init__("us.amazon.nova-pro-v1:0", bedrock_client)
+        super().__init__(config.model_pro, bedrock_client)
         self.logger = get_logger("GraderAgent")
     
     def invoke(self, task: Dict[str, Any], context: Dict[str, Any] = None) -> Dict[str, Any]:

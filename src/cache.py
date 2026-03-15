@@ -163,104 +163,187 @@ def should_cache(prompt):
 
 
 class MemoryManager:
-    """Manages user progress and session memory"""
-    
-    def __init__(self, memory_file=None):
+    """Manages user progress and session memory, namespaced per exam."""
+
+    def __init__(self, memory_file=None, exam_id="aif-c01"):
         """
-        Initialize memory manager
-        
+        Initialize memory manager.
+
         Args:
             memory_file: Path to memory file (default: ~/.soniccerts/memory.json)
+            exam_id: Active exam context (default: "aif-c01")
         """
         if memory_file is None:
             memory_file = Path.home() / ".soniccerts" / "memory.json"
-        
+
         self.memory_file = Path(memory_file)
         self.memory_file.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Initialize memory structure
-        self.memory = self._load_memory()
-    
+        self.exam_id = exam_id
+
+        # _data is the full backing store; access per-exam data via .memory
+        self._data = self._load_memory()
+
+    # ------------------------------------------------------------------
+    # Internal load / migrate
+    # ------------------------------------------------------------------
+
     def _load_memory(self):
-        """Load memory from disk or create new"""
+        """Load memory from disk, migrating v1 flat schema to v2 if needed."""
         if self.memory_file.exists():
             try:
                 with open(self.memory_file, 'r') as f:
-                    return json.load(f)
-            except:
-                return self._default_memory()
-        return self._default_memory()
-    
-    def _default_memory(self):
-        """Create default memory structure"""
+                    raw = json.load(f)
+                if 'schema_version' not in raw:
+                    # v1 flat schema — migrate and persist immediately
+                    migrated = self._migrate_v1_to_v2(raw)
+                    self._data = migrated
+                    self.save()
+                    try:
+                        from src.logger import get_logger
+                        get_logger("MemoryManager").info("Migrated memory from v1 to v2 schema")
+                    except Exception:
+                        pass
+                    return migrated
+                return raw
+            except Exception:
+                return self._default_data()
+        return self._default_data()
+
+    def _migrate_v1_to_v2(self, old_data: dict) -> dict:
+        """Wrap flat v1 data under exams["aif-c01"] with schema_version 2."""
         return {
-            'sessions': 0,
-            'total_questions': 0,
-            'correct_answers': 0,
-            'weak_areas': {},
-            'topics_covered': [],
-            'quiz_history': []
-        }
-    
-    def save(self):
-        """Save memory to disk"""
-        with open(self.memory_file, 'w') as f:
-            json.dump(self.memory, f, indent=2)
-    
-    def reset(self):
-        """Reset all memory"""
-        self.memory = self._default_memory()
-        self.save()
-    
-    def seed_demo_data(self):
-        """Seed memory with realistic demo data for demonstrations"""
-        self.memory = {
-            'sessions': 5,
-            'total_questions': 25,
-            'correct_answers': 18,
-            'weak_areas': {
-                'Bedrock Guardrails': 3,
-                'RAG patterns': 2,
-                'Model evaluation metrics': 2,
-                'Fine-tuning': 1
-            },
-            'topics_covered': [
-                'Amazon Bedrock features',
-                'Prompt engineering',
-                'Foundation models',
-                'Bedrock Guardrails',
-                'RAG patterns'
-            ],
-            'quiz_history': [
-                {
-                    'date': '2026-03-13T10:00:00',
-                    'topic': 'Amazon Bedrock features',
-                    'correct': 4,
-                    'total': 5,
-                    'accuracy': 80.0
-                },
-                {
-                    'date': '2026-03-13T14:00:00',
-                    'topic': 'Bedrock Guardrails',
-                    'correct': 2,
-                    'total': 5,
-                    'accuracy': 40.0
+            "schema_version": 2,
+            "exams": {
+                "aif-c01": {
+                    "sessions": old_data.get("sessions", 0),
+                    "total_questions": old_data.get("total_questions", 0),
+                    "correct_answers": old_data.get("correct_answers", 0),
+                    "weak_areas": old_data.get("weak_areas", {}),
+                    "topics_covered": old_data.get("topics_covered", []),
+                    "quiz_history": old_data.get("quiz_history", []),
                 }
-            ]
+            },
+        }
+
+    def _default_data(self) -> dict:
+        """Create default v2 data structure."""
+        return {"schema_version": 2, "exams": {}}
+
+    def _default_exam_memory(self) -> dict:
+        """Default memory slice for a single exam."""
+        return {
+            "sessions": 0,
+            "total_questions": 0,
+            "correct_answers": 0,
+            "weak_areas": {},
+            "topics_covered": [],
+            "quiz_history": [],
+        }
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    @property
+    def memory(self) -> dict:
+        """Active exam's memory slice. Creates default slice if not yet present."""
+        return self._data["exams"].setdefault(self.exam_id, self._default_exam_memory())
+
+    def set_exam(self, exam_id: str) -> None:
+        """Switch active exam context."""
+        self.exam_id = exam_id
+
+    def save(self):
+        """Save full backing store to disk."""
+        with open(self.memory_file, 'w') as f:
+            json.dump(self._data, f, indent=2)
+
+    def reset(self):
+        """Reset all memory."""
+        self._data = self._default_data()
+        self.save()
+
+    def seed_demo_data(self):
+        """Seed both exams with realistic demo data for demonstrations."""
+        self._data = {
+            "schema_version": 2,
+            "exams": {
+                "aif-c01": {
+                    "sessions": 5,
+                    "total_questions": 25,
+                    "correct_answers": 18,
+                    "weak_areas": {
+                        "Bedrock Guardrails": 3,
+                        "RAG patterns": 2,
+                        "Model evaluation metrics": 2,
+                        "Fine-tuning": 1,
+                    },
+                    "topics_covered": [
+                        "Amazon Bedrock features",
+                        "Prompt engineering",
+                        "Foundation models",
+                        "Bedrock Guardrails",
+                        "RAG patterns",
+                    ],
+                    "quiz_history": [
+                        {
+                            "date": "2026-03-13T10:00:00",
+                            "topic": "Amazon Bedrock features",
+                            "correct": 4,
+                            "total": 5,
+                            "accuracy": 80.0,
+                        },
+                        {
+                            "date": "2026-03-13T14:00:00",
+                            "topic": "Bedrock Guardrails",
+                            "correct": 2,
+                            "total": 5,
+                            "accuracy": 40.0,
+                        },
+                    ],
+                },
+                "aip-c01": {
+                    "sessions": 2,
+                    "total_questions": 10,
+                    "correct_answers": 6,
+                    "weak_areas": {
+                        "RAG evaluation and retrieval quality testing": 2,
+                        "Agentic AI solutions and multi-agent systems": 1,
+                    },
+                    "topics_covered": [
+                        "Prompt engineering strategies",
+                        "Agentic AI solutions and multi-agent systems",
+                        "RAG evaluation and retrieval quality testing",
+                    ],
+                    "quiz_history": [
+                        {
+                            "date": "2026-03-14T09:00:00",
+                            "topic": "Prompt engineering strategies",
+                            "correct": 4,
+                            "total": 5,
+                            "accuracy": 80.0,
+                        },
+                    ],
+                },
+            },
         }
         self.save()
 
-    def get_stats(self):
-        """Get memory statistics"""
-        total = self.memory.get('total_questions', 0)
-        correct = self.memory.get('correct_answers', 0)
-        accuracy = (correct / total * 100) if total > 0 else 0
-        
+    def get_stats(self) -> dict:
+        """Get statistics for the active exam, including exam identity fields."""
+        from src.config import SUPPORTED_EXAMS
+        mem = self.memory
+        total = mem.get("total_questions", 0)
+        correct = mem.get("correct_answers", 0)
+        exam_cfg = SUPPORTED_EXAMS.get(self.exam_id, {})
         return {
-            'sessions': self.memory.get('sessions', 0),
-            'total_questions': total,
-            'correct_answers': correct,
-            'accuracy': accuracy,
-            'topics_covered': len(self.memory.get('topics_covered', [])),
-            'weak_areas': len(self.memory.get('weak_areas', {}))
+            "exam_id": self.exam_id,
+            "exam_code": exam_cfg.get("code", self.exam_id.upper()),
+            "exam_display_name": exam_cfg.get("display_name", ""),
+            "sessions": mem.get("sessions", 0),
+            "total_questions": total,
+            "correct_answers": correct,
+            "accuracy": (correct / total * 100) if total > 0 else 0,
+            "topics_covered": len(mem.get("topics_covered", [])),
+            "weak_areas": len(mem.get("weak_areas", {})),
         }

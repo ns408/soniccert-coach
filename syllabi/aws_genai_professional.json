@@ -1,0 +1,93 @@
+{
+  "exam": "AWS Certified Generative AI Developer - Professional",
+  "code": "AIP-C01",
+  "domains": [
+    {
+      "name": "Foundation Model Integration, Data Management, and Compliance",
+      "weight": "31%",
+      "topics": [
+        "GenAI solution architecture and design",
+        "Foundation model selection and configuration",
+        "Resilient AI systems and cross-region inference",
+        "FM customization and lifecycle management",
+        "Data validation and processing pipelines",
+        "Multimodal data processing",
+        "Vector store architecture and design",
+        "Embedding selection and configuration",
+        "Retrieval mechanisms and chunking strategies",
+        "Hybrid search and reranking",
+        "Prompt engineering strategies",
+        "Prompt management and governance",
+        "Prompt chaining and Prompt Flows"
+      ]
+    },
+    {
+      "name": "Implementation and Integration",
+      "weight": "26%",
+      "topics": [
+        "Agentic AI solutions and multi-agent systems",
+        "ReAct patterns and chain-of-thought reasoning",
+        "Safeguarded AI workflows and stopping conditions",
+        "Model coordination and ensemble systems",
+        "Human-in-the-loop AI workflows",
+        "Tool integrations and MCP servers",
+        "FM deployment strategies",
+        "Provisioned throughput and SageMaker endpoints",
+        "Enterprise integration architectures",
+        "CI/CD pipelines for GenAI",
+        "FM API integrations and streaming",
+        "Resilient FM systems and exponential backoff",
+        "Intelligent model routing"
+      ]
+    },
+    {
+      "name": "AI Safety, Security, and Governance",
+      "weight": "20%",
+      "topics": [
+        "Input and output safety controls",
+        "Amazon Bedrock Guardrails",
+        "Hallucination reduction and grounding",
+        "Prompt injection and jailbreak detection",
+        "Data security and privacy controls",
+        "PII detection and anonymization",
+        "AI governance and compliance frameworks",
+        "Audit logging and data lineage",
+        "Responsible AI principles",
+        "Fairness evaluation and bias monitoring",
+        "Transparency and explainability in FM outputs"
+      ]
+    },
+    {
+      "name": "Operational Efficiency and Optimization for GenAI Applications",
+      "weight": "12%",
+      "topics": [
+        "Token efficiency and cost optimization",
+        "Cost-effective model selection frameworks",
+        "Semantic caching and prompt caching",
+        "Latency-cost tradeoffs and response streaming",
+        "Retrieval performance optimization",
+        "FM throughput and batch inference",
+        "Model parameter tuning (temperature, top-k, top-p)",
+        "Observability and monitoring for GenAI",
+        "CloudWatch token usage and hallucination tracking",
+        "Vector store operational management"
+      ]
+    },
+    {
+      "name": "Testing, Validation, and Troubleshooting",
+      "weight": "11%",
+      "topics": [
+        "FM output evaluation frameworks",
+        "Amazon Bedrock Model Evaluations",
+        "A/B testing and canary testing of FMs",
+        "LLM-as-a-Judge evaluation techniques",
+        "RAG evaluation and retrieval quality testing",
+        "Agent performance evaluation",
+        "Deployment validation and regression testing",
+        "Context window overflow diagnostics",
+        "Prompt engineering troubleshooting",
+        "Retrieval system diagnostics and drift monitoring"
+      ]
+    }
+  ]
+}

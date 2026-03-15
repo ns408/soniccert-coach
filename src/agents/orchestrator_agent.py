@@ -8,6 +8,7 @@ import json
 import re
 from src.agents.base import Agent
 from src.circuit_breaker import CircuitBreaker
+from src.config import config
 from src.logger import get_logger
 
 
@@ -35,17 +36,16 @@ class OrchestratorAgent(Agent):
             tools: Dictionary mapping tool names to callable functions
                    Example: {'generate_quiz': tutor_agent.generate_quiz, ...}
         """
-        # Use Nova Lite for orchestration (fast reasoning, tool use support)
-        super().__init__("us.amazon.nova-lite-v1:0", bedrock_client)
+        super().__init__(config.model_lite, bedrock_client)
         self.logger = get_logger("OrchestratorAgent")
         self.tools = tools or {}
         self.tool_config = self._build_tool_config()
         self.conversation_history = []
         self.circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=60)
-        
-        self.logger.info("OrchestratorAgent initialized", 
+
+        self.logger.info("OrchestratorAgent initialized",
                         num_tools=len(self.tools),
-                        model="us.amazon.nova-lite-v1:0")
+                        model=config.model_lite)
     
     def _build_tool_config(self) -> Dict[str, Any]:
         """
@@ -190,10 +190,12 @@ class OrchestratorAgent(Agent):
         """
         user_level = task.get('user_level', 'Beginner')
         topic = task.get('topic', 'AWS Services')
-        
+        exam_name = task.get('exam_name', 'AWS Certified AI Practitioner')
+        exam_code = task.get('exam_code', 'AIF-C01')
+
         self.logger.info("Orchestrating session", user_level=user_level, topic=topic)
-        
-        system_prompt = f"""You are an AI tutoring orchestrator for AI and Cloud certification exams.
+
+        system_prompt = f"""You are an expert tutor for the {exam_name} ({exam_code}) certification exam.
 
 CRITICAL: When starting a session, you MUST immediately call the generate_quiz tool to create questions. Do NOT chat or introduce yourself first.
 

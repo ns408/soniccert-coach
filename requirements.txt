@@ -3,3 +3,4 @@ botocore>=1.42.68
 awscrt>=0.31.3
 cryptography>=42.0.0
 rich>=13.7.0
+hypothesis>=6.0

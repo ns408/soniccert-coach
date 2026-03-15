@@ -5,6 +5,7 @@ Uses Amazon Nova Pro for content generation
 
 from typing import Dict, Any
 from .base import Agent
+from src.config import config
 from src.logger import get_logger
 
 
@@ -12,8 +13,7 @@ class TutorAgent(Agent):
     """Specialized agent for generating quiz questions and explanations"""
     
     def __init__(self, bedrock_client=None):
-        # Use Nova Pro for content generation
-        super().__init__("us.amazon.nova-pro-v1:0", bedrock_client)
+        super().__init__(config.model_pro, bedrock_client)
         self.logger = get_logger("TutorAgent")
     
     def invoke(self, task: Dict[str, Any], context: Dict[str, Any] = None) -> Dict[str, Any]:

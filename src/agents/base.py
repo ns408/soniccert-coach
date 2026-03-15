@@ -6,6 +6,7 @@ Uses validated AWS Bedrock Converse API patterns
 from abc import ABC, abstractmethod
 from typing import Dict, Any, Optional
 import boto3
+from src.config import config
 
 
 class Agent(ABC):
@@ -24,7 +25,7 @@ class Agent(ABC):
     
     def _create_bedrock_client(self):
         """Create Bedrock Runtime client"""
-        return boto3.client('bedrock-runtime', region_name='us-east-1')
+        return boto3.client('bedrock-runtime', region_name=config.aws_region)
     
     @abstractmethod
     def invoke(self, task: Dict[str, Any], context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

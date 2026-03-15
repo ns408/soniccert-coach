@@ -33,7 +33,7 @@ class TestOrchestratorIntegration:
         # Verify all components initialized
         assert integration.tutor is not None
         assert integration.grader is not None
-        assert integration.memory is not None
+        assert integration.memory_agent is not None
         assert integration.orchestrator is not None
         assert integration.tutoring_engine is not None
         assert integration.memory_manager is not None

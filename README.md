@@ -1,4 +1,4 @@
-# SonicCert Coach - Multi-Agent AI Tutor
+# SonicCert Coach
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
@@ -6,7 +6,9 @@
 [![Amazon Nova](https://img.shields.io/badge/Amazon-Nova-purple.svg)](https://aws.amazon.com/bedrock/nova/)
 [![Tests](https://img.shields.io/badge/tests-128%20passing-brightgreen.svg)](#testing)
 
-**Production-ready multi-agent AI tutoring system for AI and Cloud certification exams**
+**Multi-agent AI tutoring system for AWS certification prep — built on Amazon Bedrock with real Nova Pro + Nova Lite coordination.**
+
+Six specialized agents. One orchestrator. Adaptive difficulty. Persistent progress tracking. 128 tests passing.
 
 Built for the [Amazon Nova AI Hackathon](https://aws.amazon.com/events/) — Agentic AI Category
 
@@ -72,6 +74,10 @@ python -m src.main
 
 # Demo mode (pre-seeded progress data for demonstrations)
 python -m src.main --demo
+
+# Automated demo — full adaptive-learning story, both exams
+python demo.py           # live (requires AWS credentials)
+python demo.py --mock    # offline, no credentials needed
 ```
 
 ### Demo Mode

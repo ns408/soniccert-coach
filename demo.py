@@ -23,6 +23,7 @@ from rich.panel import Panel
 from rich.rule import Rule
 
 from src.cache import MemoryManager
+from src.config import SUPPORTED_EXAMS
 from src.orchestrator_integration import OrchestratorIntegration
 from src.report import render_session_report
 
@@ -192,7 +193,7 @@ def _mock_start(exam_id: str, topic: str, user_level: str) -> dict:
         "status": "session_started",
         "user_level": user_level,
         "topic": topic,
-        "exam_code": exam_id.upper().replace("-", ""),
+        "exam_code": SUPPORTED_EXAMS[exam_id]["code"],
         "orchestrator_response": {
             "type": "tool_response",
             "tool_name": "generate_quiz",

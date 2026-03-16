@@ -19,23 +19,25 @@ class TutorAgent(Agent):
     def invoke(self, task: Dict[str, Any], context: Dict[str, Any] = None) -> Dict[str, Any]:
         """
         Invoke tutor agent with a task
-        
+
         Args:
             task: Task specification with 'type' and parameters
             context: Optional context (tutoring engine, memory, etc.)
-            
+
         Returns:
             Result with generated content
         """
         task_type = task.get('type')
         self.logger.info("Invoking tutor task", task_type=task_type)
-        
+
         try:
             if task_type == 'generate_quiz':
                 result = self.generate_quiz(
                     topic=task['topic'],
                     difficulty=task.get('difficulty', 'Medium'),
-                    num_questions=task.get('num_questions', 5)
+                    num_questions=task.get('num_questions', 5),
+                    exam_name=task.get('exam_name', 'AWS Certified AI Practitioner'),
+                    exam_code=task.get('exam_code', 'AIF-C01'),
                 )
             elif task_type == 'explain_concept':
                 result = self.explain_concept(task['concept'])
@@ -48,28 +50,32 @@ class TutorAgent(Agent):
             self.logger.error("Tutor task failed", task_type=task_type, error=str(e))
             raise
     
-    def generate_quiz(self, topic: str, difficulty: str = 'Medium', num_questions: int = 5) -> Dict[str, Any]:
+    def generate_quiz(self, topic: str, difficulty: str = 'Medium', num_questions: int = 5,
+                      exam_name: str = 'AWS Certified AI Practitioner',
+                      exam_code: str = 'AIF-C01') -> Dict[str, Any]:
         """
         Generate quiz questions on a topic
-        
+
         Args:
             topic: Topic to generate questions about
             difficulty: Difficulty level (Easy, Medium, Hard)
             num_questions: Number of questions to generate
-            
+            exam_name: Full display name of the target exam
+            exam_code: Exam code (e.g. AIF-C01)
+
         Returns:
-            Dict with 'questions' and 'answers'
+            Dict with 'content' key containing question text
         """
-        self.logger.info("Generating quiz", topic=topic, difficulty=difficulty, 
-                        num_questions=num_questions)
-        
-        system_prompt = """You are an expert tutor for the AWS Certified AI Practitioner exam.
+        self.logger.info("Generating quiz", topic=topic, difficulty=difficulty,
+                        num_questions=num_questions, exam_code=exam_code)
+
+        system_prompt = f"""You are an expert tutor for the {exam_name} exam.
 Generate high-quality multiple-choice questions that match the exam format and difficulty."""
-        
+
         user_message = f"""Generate {num_questions} multiple-choice questions about: {topic}
 
 Difficulty level: {difficulty}
-Exam: AWS Certified AI Practitioner (AIF-C01)
+Exam: {exam_name} ({exam_code})
 
 Requirements:
 - Each question should have 4 options (A, B, C, D)
@@ -84,9 +90,9 @@ A) [option]
 B) [option]
 C) [option]
 D) [option]
+CORRECT: [letter]
 
-After all questions, provide:
-ANSWERS: [comma-separated correct letters, e.g., "A, C, B, D, A"]
+Use the CORRECT: line immediately after each question's options to indicate the answer.
 """
         
         try:

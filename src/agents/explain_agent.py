@@ -38,20 +38,18 @@ class ExplainAgent(Agent):
 
         self.logger.info("Explaining concept", concept=concept, exam_code=exam_code)
 
-        prompt = self._build_prompt(concept, exam_name, exam_code, ctx)
-        response = self.bedrock.converse(
-            modelId=self.model_id,
-            messages=[{"role": "user", "content": [{"text": prompt}]}],
-            inferenceConfig={"temperature": 0.5, "maxTokens": 800},
+        text = self._call_bedrock(
+            system_prompt=f"You are a certification coach for {exam_name} ({exam_code}).",
+            user_message=self._build_prompt(concept, exam_name, exam_code, ctx),
+            temperature=0.5,
+            max_tokens=800,
         )
-        text = response['output']['message']['content'][0]['text']
         return {'explanation': text, 'exam_code': exam_code}
 
     def _build_prompt(self, concept: str, exam_name: str, exam_code: str, context: str) -> str:
         ctx_line = f"\nContext: {context}" if context else ""
         return (
-            f"You are a certification coach for {exam_name} ({exam_code}).{ctx_line}\n\n"
-            f"Explain '{concept}' clearly and concisely:\n"
+            f"Explain '{concept}' clearly and concisely for a {exam_code} candidate.{ctx_line}\n\n"
             f"1. What it is (1-2 sentences)\n"
             f"2. Why it matters for {exam_code} (1-2 sentences)\n"
             f"3. A concrete AWS example or scenario\n"

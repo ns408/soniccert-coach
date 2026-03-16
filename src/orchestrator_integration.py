@@ -4,6 +4,7 @@ Coordinates multi-agent system for tutoring sessions
 """
 
 from typing import Dict, Any, Optional
+import threading
 from src.agents.orchestrator_agent import OrchestratorAgent
 from src.agents.tutor_agent import TutorAgent
 from src.agents.grader_agent import GraderAgent
@@ -54,6 +55,8 @@ class OrchestratorIntegration:
         # Session state
         self.current_session = None
         self.session_active = False
+        self._current_quiz_answers: dict = {}  # maps "1" -> "A", "2" -> "C", etc.
+        self._memory_lock = threading.Lock()   # guards shared memory writes during parallel grading
 
         self.logger.info("OrchestratorIntegration initialized successfully",
                          exam=self.exam_config["code"])
@@ -87,19 +90,64 @@ class OrchestratorIntegration:
             'type': 'generate_quiz',
             'topic': topic,
             'difficulty': effective,
-            'num_questions': num_questions
+            'num_questions': num_questions,
+            'exam_name': self.exam_config['display_name'],
+            'exam_code': self.exam_config['code'],
         }
         result = self.tutor.invoke(task)
-        self.logger.debug("generate_quiz tool completed successfully")
+
+        # Strip answer hints from quiz content and store answers server-side.
+        # Supports two formats from the model:
+        #   Per-question: "CORRECT: A" line immediately after each question's options
+        #   End-of-quiz:  "ANSWERS: A, C, B, D, A" line at the bottom (fallback)
+        import re
+        content = result.get('content', '')
+        self._current_quiz_answers = {}
+        q_num = None
+        clean_lines = []
+        for line in content.splitlines():
+            q_match = re.match(r'^Q(\d+):', line)
+            if q_match:
+                q_num = q_match.group(1)
+                clean_lines.append(line)
+                continue
+            # Per-question format: CORRECT: A
+            correct_match = re.match(r'^\s*CORRECT:\s*([A-Da-d])', line)
+            if correct_match and q_num is not None:
+                self._current_quiz_answers[q_num] = correct_match.group(1).upper()
+                continue  # drop this line — don't send to LLM
+            # End-of-quiz fallback: ANSWERS: A, C, B, D, A
+            answers_match = re.match(r'^\s*ANSWERS:\s*(.+)', line, re.IGNORECASE)
+            if answers_match:
+                letters = re.findall(r'[A-Da-d]', answers_match.group(1))
+                for i, letter in enumerate(letters, start=1):
+                    self._current_quiz_answers[str(i)] = letter.upper()
+                continue  # drop this line — don't send to LLM
+            clean_lines.append(line)
+        result['content'] = '\n'.join(clean_lines).rstrip()
+
+        self.logger.debug("generate_quiz tool completed successfully",
+                          answers_parsed=len(self._current_quiz_answers))
         return result
 
-    def _grade_answer_tool(self, question: str, user_answer: str,
-                           correct_answer: str, topic: str) -> Dict[str, Any]:
+    def _grade_answer_tool(self, question: str, user_answer: str, topic: str) -> Dict[str, Any]:
         """Tool: Grade a user's answer"""
         self.logger.info("Executing grade_answer tool", topic=topic)
 
-        # Detect valid options from question text (lines like "A) ...", "B) ...")
+        # Look up correct answer from server-side store (never exposed to LLM)
         import re
+        q_match = re.match(r'^Q(\d+):', question.strip())
+        q_num = q_match.group(1) if q_match else None
+        correct_answer = self._current_quiz_answers.get(q_num) if q_num else None
+        if not correct_answer:
+            self.logger.warning("Correct answer not found for question", q_num=q_num)
+            return {
+                'correct': False,
+                'feedback': 'Unable to grade: answer key not found. Please generate a new quiz.',
+                'error': True,
+            }
+
+        # Detect valid options from question text (lines like "A) ...", "B) ...")
         valid_options = re.findall(r'^\s*([A-Ea-e])\)', question, re.MULTILINE)
         if valid_options:
             valid_letters = {o.upper() for o in valid_options}
@@ -122,32 +170,32 @@ class OrchestratorIntegration:
             'question': question,
             'user_answer': user_answer,
             'correct_answer': correct_answer,
-            'topic': topic
+            'topic': topic,
         }
         result = self.grader.invoke(task)
 
-        # Record result in memory
-        if result.get('correct'):
-            self.memory_manager.memory['correct_answers'] += 1
-            self.logger.debug("Correct answer recorded")
-        self.memory_manager.memory['total_questions'] += 1
-
-        # Update weak areas
-        if not result.get('correct'):
-            weak_areas = self.memory_manager.memory.get('weak_areas', {})
-            weak_areas[topic] = weak_areas.get(topic, 0) + 1
-            self.memory_manager.memory['weak_areas'] = weak_areas
-            self.logger.debug("Weak area updated", topic=topic)
-
-        # Append to quiz_history with domain for session report
+        # Memory writes are guarded with a lock — grade_answer may run in parallel
+        # when the user submits multiple answers at once (batch tool use).
         domain = self.tutoring_engine.get_topic_domain(topic)
-        self.memory_manager.memory.setdefault('quiz_history', []).append({
-            'topic': topic,
-            'domain': domain,
-            'correct': result.get('correct', False),
-        })
+        with self._memory_lock:
+            if result.get('correct'):
+                self.memory_manager.memory['correct_answers'] += 1
+                self.logger.debug("Correct answer recorded")
+            self.memory_manager.memory['total_questions'] += 1
 
-        self.memory_manager.save()
+            if not result.get('correct'):
+                weak_areas = self.memory_manager.memory.get('weak_areas', {})
+                weak_areas[topic] = weak_areas.get(topic, 0) + 1
+                self.memory_manager.memory['weak_areas'] = weak_areas
+                self.logger.debug("Weak area updated", topic=topic)
+
+            self.memory_manager.memory.setdefault('quiz_history', []).append({
+                'topic': topic,
+                'domain': domain,
+                'correct': result.get('correct', False),
+            })
+            self.memory_manager.save()
+
         self.logger.debug("grade_answer tool completed successfully")
         return result
 
@@ -189,9 +237,11 @@ class OrchestratorIntegration:
         })
 
     def start_session(self, user_level: str = 'Beginner',
-                      topic: Optional[str] = None) -> Dict[str, Any]:
+                      topic: Optional[str] = None,
+                      quiz_mode: str = 'sequential') -> Dict[str, Any]:
         """Start a new tutoring session"""
-        self.logger.info("Starting new session", user_level=user_level, topic=topic)
+        self.logger.info("Starting new session", user_level=user_level, topic=topic,
+                         quiz_mode=quiz_mode)
 
         if self.session_active:
             self.logger.warning("Session already active, cannot start new session")
@@ -206,6 +256,7 @@ class OrchestratorIntegration:
         self.current_session = {
             'user_level': user_level,
             'topic': topic,
+            'quiz_mode': quiz_mode,
             'questions': [],
             'answers': [],
             'started_at': None
@@ -224,6 +275,7 @@ class OrchestratorIntegration:
                 'type': 'orchestrate_session',
                 'user_level': user_level,
                 'topic': topic,
+                'quiz_mode': quiz_mode,
                 'exam_name': self.exam_config['display_name'],
                 'exam_code': self.exam_config['code'],
             })
@@ -258,6 +310,7 @@ class OrchestratorIntegration:
                 'exam_code': self.exam_config['code'],
                 'user_level': self.current_session.get('user_level', 'Beginner'),
                 'topic': self.current_session.get('topic', ''),
+                'quiz_mode': self.current_session.get('quiz_mode', 'sequential'),
             })
 
             self.current_session['answers'].append({

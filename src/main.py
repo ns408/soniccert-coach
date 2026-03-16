@@ -89,6 +89,14 @@ def run_interactive_session(integration: OrchestratorIntegration):
 
     logger.debug("User level selected", user_level=user_level)
 
+    # Get quiz mode preference
+    print("\nHow would you like to be quizzed?")
+    print("1. One question at a time (default)")
+    print("2. All questions at once")
+    mode_choice = input("\nEnter choice (1-2) [default: 1]: ").strip()
+    quiz_mode = 'batch' if mode_choice == '2' else 'sequential'
+    logger.debug("Quiz mode selected", quiz_mode=quiz_mode)
+
     # Get topic preference
     if suggested_topic:
         print(f"\nWould you like to focus on a specific topic? (press Enter to use suggested: {suggested_topic})")
@@ -110,7 +118,7 @@ def run_interactive_session(integration: OrchestratorIntegration):
     # Start session
     print("\nStarting tutoring session...")
     try:
-        result = integration.start_session(user_level=user_level, topic=topic)
+        result = integration.start_session(user_level=user_level, topic=topic, quiz_mode=quiz_mode)
 
         if 'error' in result:
             logger.error("Session start failed", error=result['error'])
@@ -177,13 +185,10 @@ def run_interactive_session(integration: OrchestratorIntegration):
             response = integration.process_user_input(user_input)
 
             # Display response
-            if response.get('type') == 'tool_response':
-                print(f"\nAssistant (used {response.get('tool_name')}): {response.get('response')}\n")
-            else:
-                print(f"\nAssistant: {response.get('response')}\n")
+            print(f"\nAssistant: {response.get('response')}\n")
 
-        except KeyboardInterrupt:
-            logger.info("Session interrupted by user (Ctrl+C)")
+        except (KeyboardInterrupt, EOFError):
+            logger.info("Session interrupted by user (Ctrl+C/Ctrl+D)")
             print("\n\nSession interrupted")
             break
         except Exception as e:

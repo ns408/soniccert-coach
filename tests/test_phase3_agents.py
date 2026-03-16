@@ -47,8 +47,9 @@ class TestExplainAgent:
             'exam_code': 'AIF-C01',
         })
         call_kwargs = mock_bedrock.converse.call_args[1]
-        prompt_text = call_kwargs['messages'][0]['content'][0]['text']
-        assert 'AWS Certified AI Practitioner' in prompt_text
+        # exam_name is now in the system prompt (not the user message)
+        system_text = call_kwargs['system'][0]['text']
+        assert 'AWS Certified AI Practitioner' in system_text
 
     def test_explain_prompt_contains_exam_code(self):
         """Prompt sent to Bedrock contains the exam_code."""
@@ -63,6 +64,7 @@ class TestExplainAgent:
             'exam_code': 'AIF-C01',
         })
         call_kwargs = mock_bedrock.converse.call_args[1]
+        # exam_code appears in both system prompt and user message
         prompt_text = call_kwargs['messages'][0]['content'][0]['text']
         assert 'AIF-C01' in prompt_text
 

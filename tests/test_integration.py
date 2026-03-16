@@ -127,14 +127,12 @@ class TestMultiAgentIntegration:
     
     @patch('boto3.client')
     def test_answer_grading_workflow(self, mock_boto_client):
-        """Test workflow: Orchestrator → Grader → Grade Answer"""
+        """Test workflow: Orchestrator → grade_answer tool → result returned."""
         mock_bedrock_orchestrator = Mock()
-        mock_bedrock_grader = Mock()
-        
+
         from src.agents.orchestrator_agent import OrchestratorAgent
-        from src.agents.grader_agent import GraderAgent
-        
-        # Mock Bedrock response with tool use
+
+        # Simulated Bedrock response requesting grade_answer (no correct_answer — removed from schema)
         bedrock_response = {
             'output': {
                 'message': {
@@ -144,10 +142,9 @@ class TestMultiAgentIntegration:
                                 'toolUseId': 'tool-2',
                                 'name': 'grade_answer',
                                 'input': {
-                                    'question': 'What is Bedrock?',
+                                    'question': 'Q1: What is Bedrock?\nA) AWS\nB) Rock\nC) DB\nD) CDN',
                                     'user_answer': 'A',
-                                    'correct_answer': 'A',
-                                    'topic': 'AWS Services'
+                                    'topic': 'AWS Services',
                                 }
                             }
                         }
@@ -155,47 +152,30 @@ class TestMultiAgentIntegration:
                 }
             }
         }
-        
-        # Mock final response
+
         final_response = {
             'output': {
                 'message': {
-                    'content': [
-                        {'text': 'Correct! Well done.'}
-                    ]
+                    'content': [{'text': 'Q1: ✓  Great job!'}]
                 }
             }
         }
-        
-        # Need 2 responses: initial tool use request, then final response after tool execution
+
         mock_bedrock_orchestrator.converse.side_effect = [bedrock_response, final_response]
-        
-        # Setup agents with separate mocks
+
         orchestrator = OrchestratorAgent(mock_bedrock_orchestrator)
-        grader = GraderAgent(mock_bedrock_grader)
-        
-        # Mock grader response
-        grader_response = {
-            'output': {
-                'message': {
-                    'content': [
-                        {'text': 'Correct! Bedrock is an AWS service.'}
-                    ]
-                }
-            }
-        }
-        mock_bedrock_grader.converse.return_value = grader_response
-        
-        # Register tool
-        orchestrator.register_tool('grade_answer', grader.grade_answer)
-        
-        # Invoke orchestrator
+
+        # Register a lightweight tool that matches the integration layer's signature
+        def mock_grade_tool(question, user_answer, topic):
+            return {'correct': True, 'user_answer': user_answer}
+
+        orchestrator.register_tool('grade_answer', mock_grade_tool)
+
         result = orchestrator.invoke({
             'type': 'process_user_input',
-            'user_input': 'Grade my answer'
+            'user_input': 'Grade my answer',
         })
-        
-        # Verify workflow
+
         assert result['tool_used'] is True
         assert result['tool_name'] == 'grade_answer'
         assert result['tool_status'] == 'success'

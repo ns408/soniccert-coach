@@ -36,19 +36,23 @@ class HintAgent(Agent):
 
         self.logger.info("Generating hint", topic=topic, exam_code=exam_code)
 
-        prompt = (
-            f"A student studying for {exam_code} is stuck on this question:\n\n"
+        system_prompt = (
+            f"You are a certification coach for {exam_code}. "
+            "Give helpful hints that scaffold learning without revealing the answer."
+        )
+        user_message = (
+            f"A student is stuck on this question:\n\n"
             f"{question}\n\n"
             f"Topic: {topic}\n\n"
-            f"Give a helpful hint that points them toward the answer WITHOUT revealing it. "
+            f"Give a hint that points toward the answer WITHOUT revealing it. "
             f"Suggest a relevant AWS concept, a property to consider, or an elimination strategy. "
             f"Maximum 3 sentences."
         )
 
-        response = self.bedrock.converse(
-            modelId=self.model_id,
-            messages=[{"role": "user", "content": [{"text": prompt}]}],
-            inferenceConfig={"temperature": 0.4, "maxTokens": 200},
+        text = self._call_bedrock(
+            system_prompt=system_prompt,
+            user_message=user_message,
+            temperature=0.4,
+            max_tokens=200,
         )
-        text = response['output']['message']['content'][0]['text']
         return {'hint': text}

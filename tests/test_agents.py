@@ -110,67 +110,59 @@ class TestTutorAgent:
 
 class TestGraderAgent:
     """Test grader agent functionality"""
-    
+
     def setup_method(self):
         """Setup for each test"""
         self.mock_bedrock = Mock()
         from src.agents.grader_agent import GraderAgent
         self.grader = GraderAgent(self.mock_bedrock)
-    
+
     def test_grade_correct_answer(self):
-        """Test grading a correct answer"""
-        mock_response = {
-            'output': {
-                'message': {
-                    'content': [
-                        {'text': 'Correct! Bedrock is indeed an AWS service...'}
-                    ]
-                }
-            }
-        }
-        self.mock_bedrock.converse.return_value = mock_response
-        
+        """Correct answer returns correct=True; no Bedrock call made."""
         task = {
             'type': 'grade_answer',
             'question': 'What is Bedrock?',
             'user_answer': 'A',
             'correct_answer': 'A',
-            'topic': 'AWS Services'
+            'topic': 'AWS Services',
         }
-        
         result = self.grader.invoke(task)
-        
+
         assert result['correct'] is True
         assert result['user_answer'] == 'A'
-        assert result['correct_answer'] == 'A'
-        assert 'feedback' in result
-    
+        # correct_answer not exposed to LLM context
+        assert 'correct_answer' not in result
+        assert 'feedback' not in result
+        # No Bedrock call — grading is pure Python
+        self.mock_bedrock.converse.assert_not_called()
+
     def test_grade_incorrect_answer(self):
-        """Test grading an incorrect answer"""
-        mock_response = {
-            'output': {
-                'message': {
-                    'content': [
-                        {'text': 'Incorrect. Bedrock is not a rock...'}
-                    ]
-                }
-            }
-        }
-        self.mock_bedrock.converse.return_value = mock_response
-        
+        """Wrong answer returns correct=False; no Bedrock call made."""
         task = {
             'type': 'grade_answer',
             'question': 'What is Bedrock?',
             'user_answer': 'B',
             'correct_answer': 'A',
-            'topic': 'AWS Services'
+            'topic': 'AWS Services',
         }
-        
         result = self.grader.invoke(task)
-        
+
         assert result['correct'] is False
         assert result['user_answer'] == 'B'
-        assert result['correct_answer'] == 'A'
+        assert 'correct_answer' not in result
+        self.mock_bedrock.converse.assert_not_called()
+
+    def test_grade_case_insensitive(self):
+        """Grading is case-insensitive ('a' == 'A')."""
+        task = {
+            'type': 'grade_answer',
+            'question': 'What is Bedrock?',
+            'user_answer': 'a',
+            'correct_answer': 'A',
+            'topic': 'AWS Services',
+        }
+        result = self.grader.invoke(task)
+        assert result['correct'] is True
 
 
 class TestMemoryAgent:

@@ -368,20 +368,10 @@ class TestToolExecution:
     
     @patch('boto3.client')
     def test_grade_answer_tool(self, mock_boto_client):
-        """Test answer grading tool"""
+        """Test answer grading tool — pure Python, no Bedrock call."""
         mock_bedrock = Mock()
         mock_boto_client.return_value = mock_bedrock
-        
-        mock_bedrock.converse.return_value = {
-            'output': {
-                'message': {
-                    'content': [
-                        {'text': 'Correct!'}
-                    ]
-                }
-            }
-        }
-        
+
         mock_memory_manager = Mock()
         mock_memory_manager.memory = {
             'sessions': 0,
@@ -392,21 +382,116 @@ class TestToolExecution:
             'quiz_history': []
         }
         mock_memory_manager.save = Mock()
-        
+
         from src.orchestrator_integration import OrchestratorIntegration
-        
+
         integration = OrchestratorIntegration(mock_memory_manager, mock_bedrock)
-        
-        # Call tool
+
+        # Pre-populate answer key (as generate_quiz would do)
+        integration._current_quiz_answers = {'1': 'A'}
+
+        # Q1: prefix required for answer-key lookup
         result = integration._grade_answer_tool(
-            'What is Bedrock?',
+            'Q1: What is Bedrock?\nA) AWS service\nB) Rock\nC) Database\nD) Storage',
             'A',
-            'A',
-            'Bedrock'
+            'Bedrock',
         )
-        
+
         assert result is not None
+        assert result.get('correct') is True
         mock_memory_manager.save.assert_called()
+
+    @patch('boto3.client')
+    def test_generate_quiz_stores_answers_strips_correct_lines(self, mock_boto_client):
+        """generate_quiz strips CORRECT: lines and stores answers server-side"""
+        mock_bedrock = Mock()
+        mock_boto_client.return_value = mock_bedrock
+
+        quiz_content = (
+            "Q1: What is Bedrock?\n"
+            "A) AWS service\nB) Rock\nC) Database\nD) Storage\n"
+            "CORRECT: A\n"
+            "Q2: What is SageMaker?\n"
+            "A) IDE\nB) ML platform\nC) Database\nD) CDN\n"
+            "CORRECT: B"
+        )
+        mock_bedrock.converse.return_value = {
+            'output': {'message': {'content': [{'text': quiz_content}]}}
+        }
+
+        mock_memory_manager = Mock()
+        mock_memory_manager.memory = {
+            'sessions': 0, 'total_questions': 0, 'correct_answers': 0,
+            'weak_areas': {}, 'topics_covered': [], 'quiz_history': [],
+        }
+
+        from src.orchestrator_integration import OrchestratorIntegration
+        integration = OrchestratorIntegration(mock_memory_manager, mock_bedrock)
+
+        result = integration._generate_quiz_tool('Bedrock', 'Medium', 2)
+
+        # CORRECT: lines must not appear in what the LLM sees
+        assert 'CORRECT' not in result['content']
+        # Answers stored server-side
+        assert integration._current_quiz_answers == {'1': 'A', '2': 'B'}
+
+    @patch('boto3.client')
+    def test_grade_answer_uses_stored_key(self, mock_boto_client):
+        """grade_answer looks up correct answer from _current_quiz_answers — no Bedrock call."""
+        mock_bedrock = Mock()
+        mock_boto_client.return_value = mock_bedrock
+
+        mock_memory_manager = Mock()
+        mock_memory_manager.memory = {
+            'sessions': 0, 'total_questions': 0, 'correct_answers': 0,
+            'weak_areas': {}, 'topics_covered': [], 'quiz_history': [],
+        }
+        mock_memory_manager.save = Mock()
+
+        from src.orchestrator_integration import OrchestratorIntegration
+        integration = OrchestratorIntegration(mock_memory_manager, mock_bedrock)
+        integration._current_quiz_answers = {'1': 'A'}
+
+        # Correct answer — pure Python, no Bedrock call
+        result = integration._grade_answer_tool(
+            'Q1: What is Bedrock?\nA) AWS service\nB) Rock\nC) Database\nD) Storage',
+            'A', 'Bedrock',
+        )
+        assert result.get('correct') is True
+        assert 'correct_answer' not in result
+
+        # Wrong answer
+        result = integration._grade_answer_tool(
+            'Q1: What is Bedrock?\nA) AWS service\nB) Rock\nC) Database\nD) Storage',
+            'B', 'Bedrock',
+        )
+        assert result.get('correct') is False
+
+        # Grading is pure Python — no Bedrock calls at all
+        mock_bedrock.converse.assert_not_called()
+
+    @patch('boto3.client')
+    def test_grade_answer_missing_key_returns_error(self, mock_boto_client):
+        """grade_answer returns an error dict when no answer key is available"""
+        mock_bedrock = Mock()
+        mock_boto_client.return_value = mock_bedrock
+
+        mock_memory_manager = Mock()
+        mock_memory_manager.memory = {
+            'sessions': 0, 'total_questions': 0, 'correct_answers': 0,
+            'weak_areas': {}, 'topics_covered': [], 'quiz_history': [],
+        }
+
+        from src.orchestrator_integration import OrchestratorIntegration
+        integration = OrchestratorIntegration(mock_memory_manager, mock_bedrock)
+        # No answers stored
+
+        result = integration._grade_answer_tool(
+            'Q1: What is Bedrock?\nA) AWS service\nB) Rock\nC) Database\nD) Storage',
+            'A', 'Bedrock',
+        )
+        assert result.get('error') is True
+        assert 'answer key not found' in result.get('feedback', '')
 
 
 if __name__ == '__main__':

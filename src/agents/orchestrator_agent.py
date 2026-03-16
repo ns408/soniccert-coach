@@ -4,6 +4,7 @@ Uses validated AWS Bedrock Converse API with tool use pattern
 """
 
 from typing import Dict, Any, Optional, List, Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import re
 from src.agents.base import Agent
@@ -45,7 +46,7 @@ class OrchestratorAgent(Agent):
 
         self.logger.info("OrchestratorAgent initialized",
                         num_tools=len(self.tools),
-                        model=config.model_lite)
+                        model=config.model_pro)
     
     def _build_tool_config(self) -> Dict[str, Any]:
         """
@@ -92,22 +93,18 @@ class OrchestratorAgent(Agent):
                         'properties': {
                             'question': {
                                 'type': 'string',
-                                'description': 'The quiz question'
+                                'description': 'The full quiz question text (must start with Q[number]:)'
                             },
                             'user_answer': {
                                 'type': 'string',
-                                'description': 'The user\'s answer'
-                            },
-                            'correct_answer': {
-                                'type': 'string',
-                                'description': 'The correct answer'
+                                'description': 'The user\'s answer (e.g. "A" or "B")'
                             },
                             'topic': {
                                 'type': 'string',
                                 'description': 'Topic of the question'
                             }
                         },
-                        'required': ['question', 'user_answer', 'correct_answer', 'topic']
+                        'required': ['question', 'user_answer', 'topic']
                     }
                 }
             },
@@ -230,8 +227,21 @@ class OrchestratorAgent(Agent):
         topic = task.get('topic', 'AWS Services')
         exam_name = task.get('exam_name', 'AWS Certified AI Practitioner')
         exam_code = task.get('exam_code', 'AIF-C01')
+        quiz_mode = task.get('quiz_mode', 'sequential')
 
-        self.logger.info("Orchestrating session", user_level=user_level, topic=topic)
+        self.logger.info("Orchestrating session", user_level=user_level, topic=topic,
+                         quiz_mode=quiz_mode)
+
+        quiz_mode_instruction = (
+            "QUIZ MODE: one question at a time.\n"
+            "- Present ONLY Q1 first. Wait for the user's answer before showing Q2.\n"
+            "- After each answer, grade it, show the result (✓ or ✗), then present the next question.\n"
+            "- Do not show more than one unanswered question at a time."
+            if quiz_mode == 'sequential' else
+            "QUIZ MODE: all questions at once.\n"
+            "- Present all questions together. Wait for the user to answer all of them.\n"
+            "- Then grade all answers and show results in one go."
+        )
 
         system_prompt = f"""You are an expert tutor for the {exam_name} ({exam_code}) certification exam.
 
@@ -242,6 +252,14 @@ Your role is to:
 2. Evaluate user answers using the grade_answer tool
 3. Track weak areas using get_weak_areas tool
 4. Monitor progress using get_progress tool
+
+{quiz_mode_instruction}
+
+GRADING RULES (follow exactly):
+- After grading, show one line per question: "Q1: ✓  Q2: ✗  Q3: ✓"
+- Do NOT reveal the correct answer. Do NOT give explanations yet.
+- If any were wrong, follow with: "Would you like me to explain any of the incorrect answers?"
+- When the user asks for an explanation, call explain_concept with the relevant concept.
 
 User Level: {user_level}
 Current Topic: {topic}
@@ -268,9 +286,21 @@ Start by generating 3-5 quiz questions on {topic} at {user_level} difficulty lev
         exam_code = task.get('exam_code', 'AIF-C01')
         user_level = task.get('user_level', 'Beginner')
         topic = task.get('topic', 'AWS Services')
-        
+        quiz_mode = task.get('quiz_mode', 'sequential')
+
         self.logger.info("Processing user input", input_length=len(user_input))
-        
+
+        quiz_mode_instruction = (
+            "QUIZ MODE: one question at a time.\n"
+            "- Present ONLY Q1 first. Wait for the user's answer before showing Q2.\n"
+            "- After each answer, grade it, show the result (✓ or ✗), then present the next question.\n"
+            "- Do not show more than one unanswered question at a time."
+            if quiz_mode == 'sequential' else
+            "QUIZ MODE: all questions at once.\n"
+            "- Present all questions together. Wait for the user to answer all of them.\n"
+            "- Then grade all answers and show results in one go."
+        )
+
         system_prompt = f"""You are an AI tutoring orchestrator for the {exam_name} ({exam_code}) certification exam.
 
 Active session context:
@@ -285,7 +315,15 @@ Use the available tools to help the student:
 - Call explain_concept to explain a topic in depth
 - Call get_hint to give a hint without revealing the answer
 
-IMPORTANT: When the user asks for questions (e.g. "give me 5 questions", "quiz me", "5 min questions"), 
+{quiz_mode_instruction}
+
+GRADING RULES (follow exactly):
+- After grading, show one line per question: "Q1: ✓  Q2: ✗  Q3: ✓"
+- Do NOT reveal the correct answer. Do NOT give explanations yet.
+- If any were wrong, follow with: "Would you like me to explain any of the incorrect answers?"
+- When the user asks for an explanation, call explain_concept with the relevant concept.
+
+IMPORTANT: When the user asks for questions (e.g. "give me 5 questions", "quiz me", "5 min questions"),
 you MUST call generate_quiz immediately and then present the returned questions to the user.
 Do NOT ask the user to answer questions that haven't been shown yet."""
         
@@ -401,18 +439,21 @@ Do NOT ask the user to answer questions that haven't been shown yet."""
         }
         agent_name = agent_names.get(tool_name, 'Agent')
 
-        # Execute tool
+        # Execute tool — grader is pure Python (instant), suppress its progress prints
+        show_progress = tool_name != 'grade_answer'
         if tool_name not in self.tools:
             tool_result = f"Error: Tool '{tool_name}' not registered"
             tool_status = 'error'
             self.logger.error("Tool not registered", tool_name=tool_name)
         else:
             try:
-                print(f"\n[{agent_name} working...]")
+                if show_progress:
+                    print(f"\n[{agent_name} working...]")
                 self.logger.debug("Executing tool", tool_name=tool_name)
                 tool_result = self.tools[tool_name](**tool_args)
                 tool_status = 'success'
-                print(f"[{agent_name} complete]")
+                if show_progress:
+                    print(f"[{agent_name} complete]")
                 self.logger.info("Tool executed successfully", tool_name=tool_name,
                                 result_type=type(tool_result).__name__)
             except Exception as e:
@@ -507,30 +548,58 @@ Do NOT ask the user to answer questions that haven't been shown yet."""
         last_tool_result = None
         last_tool_status = 'success'
 
-        for item in tool_use_items:
+        def _run_tool(item):
             tool_use = item['toolUse']
             tool_name = tool_use['name']
             tool_args = tool_use.get('input') or {}
             tool_use_id = tool_use['toolUseId']
-            agent_name = agent_names.get(tool_name, 'Agent')
 
             if tool_name not in self.tools:
-                tool_result = f"Error: Tool '{tool_name}' not registered"
-                tool_status = 'error'
                 self.logger.error("Tool not registered", tool_name=tool_name)
-            else:
-                try:
-                    print(f"\n[{agent_name} working...]")
-                    tool_result = self.tools[tool_name](**tool_args)
-                    tool_status = 'success'
-                    print(f"[{agent_name} complete]")
-                    self.logger.info("Tool executed successfully", tool_name=tool_name)
-                except Exception as e:
-                    tool_result = f"Error executing {tool_name}: {str(e)}"
-                    tool_status = 'error'
-                    print(f"[{agent_name} error]")
-                    self.logger.error("Tool execution failed", tool_name=tool_name, error=str(e))
+                return tool_use_id, tool_name, tool_args, \
+                    f"Error: Tool '{tool_name}' not registered", 'error'
+            try:
+                result = self.tools[tool_name](**tool_args)
+                self.logger.info("Tool executed successfully", tool_name=tool_name)
+                return tool_use_id, tool_name, tool_args, result, 'success'
+            except Exception as e:
+                self.logger.error("Tool execution failed", tool_name=tool_name, error=str(e))
+                return tool_use_id, tool_name, tool_args, \
+                    f"Error executing {tool_name}: {str(e)}", 'error'
 
+        # Announce non-grader tools (those making Bedrock calls) before execution.
+        # Grading is pure Python and instant — consolidated into a single inline status.
+        grade_count = sum(1 for i in tool_use_items if i['toolUse']['name'] == 'grade_answer')
+        non_grade_items = [i for i in tool_use_items if i['toolUse']['name'] != 'grade_answer']
+        for item in non_grade_items:
+            name = item['toolUse']['name']
+            print(f"\n[{agent_names.get(name, 'Agent')} working...]")
+        if grade_count:
+            n_label = f"{grade_count} answer{'s' if grade_count > 1 else ''}"
+            print(f"\n[Grading {n_label}...]", end='', flush=True)
+
+        # Execute all tools in parallel — independent calls (e.g. batch grading) run concurrently.
+        # Results are re-ordered to match the original tool_use_items sequence so Bedrock
+        # receives toolResults in the same order as the toolUse blocks.
+        max_workers = min(len(tool_use_items), 5)
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {pool.submit(_run_tool, item): item for item in tool_use_items}
+            results_by_id = {}
+            for future in as_completed(futures):
+                tool_use_id, tool_name, tool_args, tool_result, tool_status = future.result()
+                results_by_id[tool_use_id] = (tool_name, tool_args, tool_result, tool_status)
+
+        if grade_count:
+            print(" done")
+        for item in non_grade_items:
+            uid = item['toolUse']['toolUseId']
+            tname, _, _, tstatus = results_by_id[uid]
+            suffix = 'complete' if tstatus == 'success' else 'error'
+            print(f"[{agent_names.get(tname, 'Agent')} {suffix}]")
+
+        for item in tool_use_items:
+            tool_use_id = item['toolUse']['toolUseId']
+            tool_name, tool_args, tool_result, tool_status = results_by_id[tool_use_id]
             tool_results_content.append({
                 'toolResult': {
                     'toolUseId': tool_use_id,
@@ -538,7 +607,6 @@ Do NOT ask the user to answer questions that haven't been shown yet."""
                     'status': tool_status
                 }
             })
-
             # Track last tool for return value (primary tool)
             last_tool_name = tool_name
             last_tool_args = tool_args

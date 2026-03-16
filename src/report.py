@@ -27,7 +27,9 @@ def render_session_report(summary: dict, console: Console) -> None:
     # Aggregate per-domain stats
     domain_stats = defaultdict(lambda: {'questions': 0, 'correct': 0})
     for answer in answers:
-        domain = answer.get('domain') or 'Unknown'
+        domain = answer.get('domain')
+        if not domain:
+            continue  # skip session-summary entries; only count per-question records
         domain_stats[domain]['questions'] += 1
         if answer.get('correct'):
             domain_stats[domain]['correct'] += 1

@@ -296,11 +296,12 @@ def demo_exam(exam_id: str, topic: str, user_level: str = "Intermediate",
     _section("7 · Session Report")
 
     if mock:
+        domain = integration.tutoring_engine.get_topic_domain(topic) or topic
         memory_manager.memory.setdefault("quiz_history", []).extend([
-            {"topic": topic, "domain": "Domain 1", "correct": False},
-            {"topic": topic, "domain": "Domain 1", "correct": True},
-            {"topic": topic, "domain": "Domain 1", "correct": True},
-            {"topic": topic, "domain": "Domain 1", "correct": True},
+            {"topic": topic, "domain": domain, "correct": False},
+            {"topic": topic, "domain": domain, "correct": True},
+            {"topic": topic, "domain": domain, "correct": True},
+            {"topic": topic, "domain": domain, "correct": True},
         ])
         memory_manager.memory["total_questions"] = (
             memory_manager.memory.get("total_questions", 0) + 4
@@ -353,7 +354,7 @@ def main() -> None:
     console.print()
     console.print(Rule("[bold blue]AIP-C01 Demo[/bold blue]"))
 
-    demo_exam("aip-c01", "RAG Patterns", "Advanced", mock=args.mock)
+    demo_exam("aip-c01", "RAG evaluation and retrieval quality testing", "Advanced", mock=args.mock)
 
     console.print()
     console.print(Panel(

@@ -10,6 +10,9 @@ from pathlib import Path
 from rich.console import Console
 from rich.panel import Panel
 
+import boto3
+import botocore.exceptions
+
 from src.cache import MemoryManager
 from src.orchestrator_integration import OrchestratorIntegration
 from src.config import SUPPORTED_EXAMS, DEFAULT_EXAM, validate_exam_id
@@ -18,6 +21,27 @@ from src.report import render_session_report
 
 logger = get_logger("main")
 console = Console()
+
+
+def check_aws_credentials():
+    """Verify AWS credentials are valid before starting. Exits with a clear message if not."""
+    try:
+        boto3.client('sts').get_caller_identity()
+    except botocore.exceptions.NoCredentialsError:
+        console.print("[bold red]AWS credentials not found.[/bold red]")
+        console.print("Run [bold]aws configure[/bold] or set AWS_PROFILE / AWS_ACCESS_KEY_ID.")
+        sys.exit(1)
+    except botocore.exceptions.LoginRefreshRequired:
+        console.print("[bold red]AWS session expired.[/bold red]")
+        console.print("Run [bold]aws sso login[/bold] (or [bold]aws login[/bold]) to reauthenticate.")
+        sys.exit(1)
+    except botocore.exceptions.ClientError as e:
+        code = e.response.get('Error', {}).get('Code', '')
+        if code in ('ExpiredTokenException', 'InvalidClientTokenId', 'AccessDenied', 'AccessDeniedException'):
+            console.print("[bold red]AWS credentials are invalid or expired.[/bold red]")
+            console.print("Run [bold]aws sso login[/bold] to reauthenticate.")
+            sys.exit(1)
+        raise
 
 
 def select_exam() -> str:
@@ -139,11 +163,12 @@ def run_interactive_session(integration: OrchestratorIntegration):
         logger.info("Session started successfully",
                     user_level=result['user_level'],
                     topic=result['topic'])
+    except (botocore.exceptions.LoginRefreshRequired, botocore.exceptions.NoCredentialsError):
+        console.print("\n[bold red]AWS session expired during startup.[/bold red] Run [bold]aws sso login[/bold] and try again.")
+        return
     except Exception as e:
         logger.error("Exception during session start", error=str(e), error_type=type(e).__name__)
         print(f"Error starting session: {e}")
-        import traceback
-        traceback.print_exc()
         return
 
     # Session loop
@@ -191,11 +216,12 @@ def run_interactive_session(integration: OrchestratorIntegration):
             logger.info("Session interrupted by user (Ctrl+C/Ctrl+D)")
             print("\n\nSession interrupted")
             break
+        except (botocore.exceptions.LoginRefreshRequired, botocore.exceptions.NoCredentialsError):
+            console.print("\n[bold red]AWS session expired.[/bold red] Run [bold]aws sso login[/bold] to reauthenticate.")
+            break
         except Exception as e:
             logger.error("Exception during input processing", error=str(e), error_type=type(e).__name__)
             print(f"Error processing input: {e}")
-            import traceback
-            traceback.print_exc()
             continue
 
     # End session
@@ -232,6 +258,7 @@ Just type your answers or questions to interact with the tutor.
 def main():
     """Main entry point"""
     logger.info("SonicCert Coach starting")
+    check_aws_credentials()
 
     parser = argparse.ArgumentParser(description='SonicCert Coach - AI Certification Tutor')
     parser.add_argument('--demo', action='store_true',

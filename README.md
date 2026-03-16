@@ -6,11 +6,21 @@
 [![Amazon Nova](https://img.shields.io/badge/Amazon-Nova-purple.svg)](https://aws.amazon.com/bedrock/nova/)
 [![Tests](https://img.shields.io/badge/tests-128%20passing-brightgreen.svg)](#testing)
 
-**Multi-agent AI tutoring system for AWS certification prep — built on Amazon Bedrock with real Nova Pro + Nova Lite coordination.**
+**Multi-agent AI tutoring system for AWS certification prep, built on Amazon Bedrock with real Nova Pro + Nova Lite coordination.**
 
-Six specialized agents. One orchestrator. Adaptive difficulty. Persistent progress tracking. 128 tests passing.
+One orchestrator. Three specialist agents. Adaptive difficulty. Persistent progress tracking. 128 tests passing.
 
-Built for the [Amazon Nova AI Hackathon](https://aws.amazon.com/events/) — Agentic AI Category
+Built for the [Amazon Nova AI Hackathon](https://aws.amazon.com/events/) (Agentic AI Category)
+
+## Background
+
+Last year I spent 2–3 months doing back-to-back certification prep across AWS, Azure, GCP, and Oracle. Eight or nine exams. I still failed the AWS Solutions Architect Professional by 17 points. Not from lack of study, but from studying the wrong things. I'd go deep on something that interested me, burn two hours on a topic worth 2% of the exam, and move on feeling productive but not prepared. I needed something that keeps the focus tight and drills weak spots, not interesting ones.
+
+**On the name:** SonicCert Coach was originally going to be a voice assistant. The plan was to use Amazon Nova Sonic for real-time bidirectional audio so you could just talk to it like a study partner. Hence *Sonic*.
+
+**On the pivot:** The experimental AWS SDK (`aws_sdk_bedrock_runtime`) exposes a method called `invoke_model_with_bidirectional_stream`. After 8 hours of debugging across every SDK version, including official AWS samples, the call hangs indefinitely. boto3 doesn't support bidirectional streaming yet. It's a real bug in early-access code, not a configuration issue.
+
+So the architecture changed: Nova Pro as the orchestrator for multi-turn reasoning and tool-use routing; Nova Lite for the three specialist agents where speed and cost matter more than reasoning depth; pure Python for grading and memory because those are deterministic problems. The name stayed.
 
 ---
 
@@ -20,33 +30,39 @@ Certification prep for AI and Cloud exams requires personalized quizzes, intelli
 
 ## The Solution
 
-SonicCert Coach is a **multi-agent system** where four specialized agents coordinate through the Bedrock Converse API tool use pattern to deliver intelligent, adaptive tutoring:
+SonicCert Coach is a **multi-agent system** where an orchestrator coordinates three specialist AI agents through the Bedrock Converse API tool use pattern to deliver intelligent, adaptive tutoring:
 
 ```
-                    ┌──────────────────────────────────────┐
-                    │      OrchestratorAgent (Nova Pro)     │
-                    │                                      │
-                    │  Central reasoning & decision-making  │
-                    │  Bedrock Converse API + Tool Use      │
-                    │  Circuit breaker for API resilience   │
-                    └──────┬──────────┬──────────┬─────────┘
-                           │          │          │
-              ┌────────────┘          │          └────────────┐
-              │                       │                       │
-   ┌──────────▼──────────┐ ┌─────────▼──────────┐ ┌─────────▼──────────┐
-   │  TutorAgent         │ │  GraderAgent       │ │  MemoryAgent       │
-   │  (Nova Lite)        │ │  (Nova Lite)       │ │  (Python)          │
-   │                     │ │                    │ │                    │
-   │  Quiz generation    │ │  Answer evaluation │ │  Progress tracking │
-   │  Concept explain.   │ │  Detailed feedback │ │  Weak area analysis│
-   └─────────────────────┘ └────────────────────┘ └────────────────────┘
-              │                       │                       │
-              └───────────────────────┼───────────────────────┘
-                                      │
-                    ┌─────────────────▼──────────────────────┐
-                    │         AWS Bedrock Runtime             │
-                    │   us-east-1 | Nova Pro + Nova Lite      │
-                    └────────────────────────────────────────┘
+                  ┌─────────────────────────────────────────┐
+                  │       OrchestratorAgent (Nova Pro)       │
+                  │                                         │
+                  │  Multi-turn reasoning + tool selection   │
+                  │  Bedrock Converse API + Tool Use         │
+                  │  Circuit breaker for API resilience      │
+                  └───────┬──────────────┬──────────────┬───┘
+                          │              │              │
+             ┌────────────▼────┐  ┌──────▼──────┐  ┌───▼──────────────┐
+             │  TutorAgent     │  │ ExplainAgent│  │   HintAgent      │
+             │  (Nova Lite)    │  │ (Nova Lite) │  │   (Nova Lite)    │
+             │                 │  │             │  │                  │
+             │  Quiz           │  │  On-demand  │  │  Hints without   │
+             │  generation     │  │ explanation │  │  revealing answer│
+             └─────────────────┘  └─────────────┘  └──────────────────┘
+
+                    Python tools  (no LLM, deterministic)
+
+                  ┌──────────────────┐  ┌───────────────────────┐
+                  │     Grader       │  │        Memory         │
+                  │    (Python)      │  │       (Python)        │
+                  │                  │  │                       │
+                  │  Answer checking │  │  Progress tracking    │
+                  │  (string match)  │  │  Weak-area analysis   │
+                  └──────────────────┘  └───────────────────────┘
+
+                  ┌─────────────────────────────────────────┐
+                  │          AWS Bedrock Runtime             │
+                  │    us-east-1 | Nova Pro + Nova Lite      │
+                  └─────────────────────────────────────────┘
 ```
 
 ### Why Multi-Agent?
@@ -75,14 +91,14 @@ python -m src.main
 # Demo mode (pre-seeded progress data for demonstrations)
 python -m src.main --demo
 
-# Automated demo — full adaptive-learning story, both exams
+# Automated demo: full adaptive-learning story, both exams
 python demo.py           # live (requires AWS credentials)
 python demo.py --mock    # offline, no credentials needed
 ```
 
 ### Demo Mode
 
-Use `--demo` to pre-load realistic progress data so adaptive learning is visible immediately — useful for demonstrations and presentations:
+Use `--demo` to pre-load realistic progress data so adaptive learning is visible immediately. Useful for demonstrations and presentations:
 
 ```
 $ python -m src.main --demo
@@ -124,7 +140,7 @@ export AWS_SESSION_TOKEN=...
 
 ### Minimum Required Permissions
 
-Only Bedrock access is needed — no S3, DynamoDB, Lambda, or other services.
+Only Bedrock access is needed (no S3, DynamoDB, Lambda, or other services).
 
 ```json
 {
@@ -154,20 +170,20 @@ Only Bedrock access is needed — no S3, DynamoDB, Lambda, or other services.
 
 ### Adaptive Learning Algorithm
 Topics are selected using a two-stage algorithm:
-1. **Domain weighting** — exam domains are picked proportionally to their real exam weight (e.g. Applications of Foundation Models at 28%)
-2. **Weak-area bias** — within each domain, 70% of questions target your weakest topics, 30% explore new areas
+1. **Domain weighting:** exam domains are picked proportionally to their real exam weight (e.g. Applications of Foundation Models at 28%)
+2. **Weak-area bias:** within each domain, 70% of questions target your weakest topics, 30% explore new areas
 
 ### Agent Orchestration with Tool Use
 The OrchestratorAgent uses the Bedrock Converse API tool use pattern to coordinate specialists:
 
-| Tool | Agent | Purpose |
-|------|-------|---------|
-| `generate_quiz` | TutorAgent | Generate adaptive quiz questions |
-| `grade_answer` | GraderAgent | Evaluate answers with feedback |
-| `get_weak_areas` | MemoryAgent | Identify topics needing focus |
-| `get_progress` | MemoryAgent | Review cumulative statistics |
-| `explain_concept` | ExplainAgent | Deep-dive explanation of a concept |
-| `get_hint` | HintAgent | Hint without revealing the answer |
+| Tool | Handler | Purpose |
+|------|---------|---------|
+| `generate_quiz` | TutorAgent (Nova Lite) | Generate adaptive quiz questions |
+| `grade_answer` | Grader (Python) | Deterministic answer checking |
+| `get_weak_areas` | Memory (Python) | Identify topics needing focus |
+| `get_progress` | Memory (Python) | Review cumulative statistics |
+| `explain_concept` | ExplainAgent (Nova Lite) | On-demand concept explanation |
+| `get_hint` | HintAgent (Nova Lite) | Hint without revealing the answer |
 
 During a session, you can see which agent is working:
 ```
@@ -176,10 +192,10 @@ During a session, you can see which agent is working:
 ```
 
 ### Production Patterns
-- **Circuit Breaker** — wraps Bedrock API calls for resilience (3 failures trips, 60s recovery)
-- **Response Caching** — caches quiz generations and explanations to reduce API costs
-- **Structured Logging** — JSON logs to `~/.soniccerts/logs/` for observability
-- **Persistent Memory** — progress and weak areas saved across sessions to `~/.soniccerts/`
+- **Circuit Breaker:** wraps Bedrock API calls for resilience (3 failures trips, 60s recovery)
+- **Response Caching:** caches quiz generations and explanations to reduce API costs
+- **Structured Logging:** JSON logs to `~/.soniccerts/logs/` for observability
+- **Persistent Memory:** progress and weak areas saved across sessions to `~/.soniccerts/`
 
 ---
 
@@ -240,7 +256,7 @@ src/
     ├── base.py                # Abstract agent base class
     ├── orchestrator_agent.py  # Central coordinator (Nova Pro)
     ├── tutor_agent.py         # Quiz generation (Nova Lite)
-    ├── grader_agent.py        # Answer evaluation (Nova Lite)
+    ├── grader_agent.py        # Answer evaluation (pure Python, no LLM)
     ├── memory_agent.py        # Progress tracking (Python, no LLM)
     ├── explain_agent.py       # Concept explanation (Nova Lite)
     └── hint_agent.py          # Hint generation (Nova Lite)
@@ -270,15 +286,18 @@ tests/                         # 128 tests, all passing
 The model assignment is deliberate, not arbitrary:
 
 **OrchestratorAgent → Nova Pro**
-The orchestrator handles multi-turn reasoning, tool selection, and conversation state across an entire session. It needs to decide *which* tool to call, *when*, and *with what arguments* — often across several back-and-forth turns. Nova Pro's stronger reasoning capability handles this reliably, especially when the model returns multiple tool calls in a single turn (a real Bedrock edge case we handle explicitly).
+The orchestrator handles multi-turn reasoning, tool selection, and conversation state across an entire session. It needs to decide *which* tool to call, *when*, and *with what arguments* (often across several back-and-forth turns). Nova Pro's stronger reasoning capability handles this reliably, especially when the model returns multiple tool calls in a single turn (a real Bedrock edge case we handle explicitly).
 
-**TutorAgent, GraderAgent, ExplainAgent, HintAgent → Nova Lite**
-Each specialist receives a single, well-scoped task: "generate 5 quiz questions on topic X at difficulty Y" or "grade this answer". These are focused, single-shot calls where Nova Lite's speed and lower cost are the right trade-off. The orchestrator has already done the reasoning work; the specialist just needs to execute.
+**TutorAgent, ExplainAgent, HintAgent → Nova Lite**
+Each specialist receives a single, well-scoped task: generate quiz questions, explain a concept, or provide a hint. These are focused, single-shot calls where Nova Lite's speed and lower cost are the right trade-off. The orchestrator has already done the reasoning work; the specialist just executes.
 
-**MemoryAgent → No LLM**
-Progress tracking, weak-area counting, and session statistics are pure arithmetic. Adding an LLM here would be waste — and a source of non-determinism where determinism is required.
+**Grader → No LLM**
+Answer correctness is a string comparison: did the user pick the same letter as the answer key? An LLM adds latency, cost, and non-determinism to a problem with an exact answer. Pure Python is the right tool.
 
-This pattern — a capable reasoning model orchestrating cheaper specialist models — is a core principle of cost-effective agentic AI design.
+**Memory → No LLM**
+Progress tracking, weak-area counting, and session statistics are pure arithmetic. Same reasoning: determinism is required, no language understanding needed.
+
+This pattern (a capable reasoning model orchestrating cheaper specialist models) is a core principle of cost-effective agentic AI design.
 
 ---
 
@@ -299,7 +318,7 @@ export GUARDRAIL_VERSION=DRAFT   # or a published version number
 python -m src.main
 ```
 
-When `GUARDRAIL_ID` is unset (the default), the system behaves exactly as before — no guardrail params are sent to Bedrock and no errors occur.
+When `GUARDRAIL_ID` is unset (the default), the system behaves exactly as before; no guardrail params are sent to Bedrock and no errors occur.
 
 ---
 
@@ -307,7 +326,7 @@ When `GUARDRAIL_ID` is unset (the default), the system behaves exactly as before
 
 SonicCert Coach is designed to grow beyond the hackathon scope:
 
-- **Any AWS cert** — the `syllabi/` directory and `SUPPORTED_EXAMS` registry already support adding CLF-C02, SAP-C02, or any future cert by dropping in a JSON syllabus file
-- **Cross-certification topic connections** — shared concepts (IAM, VPC, S3) across certs could be surfaced to reinforce learning across exams
-- **Provider-agnostic topic relationships** — the topic graph model could extend to non-AWS certifications (GCP, Azure, Kubernetes)
-- **Bedrock Guardrails for input safety** — already wired in; just set `GUARDRAIL_ID` to activate for production deployments
+- **Any AWS cert:** the `syllabi/` directory and `SUPPORTED_EXAMS` registry already support adding CLF-C02, SAP-C02, or any future cert by dropping in a JSON syllabus file
+- **Cross-certification topic connections:** shared concepts (IAM, VPC, S3) across certs could be surfaced to reinforce learning across exams
+- **Provider-agnostic topic relationships:** the topic graph model could extend to non-AWS certifications (GCP, Azure, Kubernetes)
+- **Bedrock Guardrails for input safety:** already wired in; just set `GUARDRAIL_ID` to activate for production deployments

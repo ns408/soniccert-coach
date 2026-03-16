@@ -75,8 +75,9 @@ class OrchestratorIntegration:
         self.logger.info("Executing generate_quiz tool", topic=topic,
                          difficulty=difficulty, num_questions=num_questions)
 
-        # Apply streak-based adaptive difficulty
-        effective = self.tutoring_engine.get_difficulty_level(topic)
+        # Apply streak-based adaptive difficulty, seeded from user level
+        user_level = self.current_session.get('user_level') if self.current_session else None
+        effective = self.tutoring_engine.get_difficulty_level(topic, user_level=user_level)
         if effective != difficulty:
             order = ["Easy", "Medium", "Hard"]
             arrow = "↑" if order.index(effective) > order.index(difficulty) else "↓"

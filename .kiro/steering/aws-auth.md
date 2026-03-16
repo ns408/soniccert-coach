@@ -62,4 +62,4 @@ No S3, DynamoDB, Lambda, or other services are required.
 - [x] Validate the minimal policy above against a real test run
 - [x] Update policy if any additional permissions are needed
 - [x] Document the region requirement (us-east-1)
-- [ ] Update README with final validated policy
+- [x] Update README with final validated policy

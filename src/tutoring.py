@@ -134,9 +134,14 @@ After all questions, provide:
 ANSWERS: [comma-separated correct letters, e.g., "A, C, B, D, A"]
 """
 
-    def get_difficulty_level(self, topic):
-        """Determine difficulty based on exam baseline, streak state, and user history."""
-        baseline = self._exam_config.get("difficulty_baseline", "Medium")
+    def get_difficulty_level(self, topic, user_level: str = None):
+        """Determine difficulty based on user level, streak state, and user history."""
+        # User level sets the baseline — streaks adjust from there
+        level_map = {"Beginner": "Easy", "Intermediate": "Medium", "Advanced": "Hard"}
+        if user_level and user_level in level_map:
+            baseline = level_map[user_level]
+        else:
+            baseline = self._exam_config.get("difficulty_baseline", "Medium")
         order = ["Easy", "Medium", "Hard"]
         base_idx = order.index(baseline)
 

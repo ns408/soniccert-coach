@@ -4,7 +4,7 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![AWS Bedrock](https://img.shields.io/badge/AWS-Bedrock-orange.svg)](https://aws.amazon.com/bedrock/)
 [![Amazon Nova](https://img.shields.io/badge/Amazon-Nova-purple.svg)](https://aws.amazon.com/bedrock/nova/)
-[![Tests](https://img.shields.io/badge/tests-41%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-128%20passing-brightgreen.svg)](#testing)
 
 **Production-ready multi-agent AI tutoring system for AI and Cloud certification exams**
 
@@ -160,6 +160,8 @@ The OrchestratorAgent uses the Bedrock Converse API tool use pattern to coordina
 | `grade_answer` | GraderAgent | Evaluate answers with feedback |
 | `get_weak_areas` | MemoryAgent | Identify topics needing focus |
 | `get_progress` | MemoryAgent | Review cumulative statistics |
+| `explain_concept` | ExplainAgent | Deep-dive explanation of a concept |
+| `get_hint` | HintAgent | Hint without revealing the answer |
 
 During a session, you can see which agent is working:
 ```
@@ -190,15 +192,28 @@ During a session, you can see which agent is working:
 ## Testing
 
 ```bash
-pytest tests/ -v
+# Mocked only (no AWS credentials needed)
+pytest -m "not connectivity and not e2e" -q
+
+# Full suite including live AWS connectivity checks
+pytest tests/ -q --ignore=tests/test_user_scenarios.py
+
+# E2E user scenario tests (requires AWS credentials)
+pytest tests/test_user_scenarios.py -v -s
 ```
 
 ```
-tests/test_agents.py            23 passed
-tests/test_integration.py        9 passed
-tests/test_phase3_integration.py 9 passed
-─────────────────────────────────────────
-Total                           41 passed
+tests/test_agents.py                 23 passed
+tests/test_integration.py             9 passed
+tests/test_phase2_exam_support.py    38 passed
+tests/test_phase3_agents.py           9 passed
+tests/test_phase3_guardrails.py       3 passed
+tests/test_phase3_integration.py     13 passed
+tests/test_phase3_report.py           5 passed
+tests/test_phase3_streak.py           7 passed
+tests/test_connectivity.py           15 passed  (requires AWS)
+─────────────────────────────────────────────────
+Total                               128 passed
 ```
 
 ---
@@ -209,21 +224,26 @@ Total                           41 passed
 src/
 ├── main.py                    # Entry point, interactive session loop
 ├── orchestrator_integration.py # Coordinates multi-agent system
-├── tutoring.py                # Adaptive topic selection algorithm
+├── tutoring.py                # Adaptive topic selection + difficulty
+├── report.py                  # Session report rendering (rich)
 ├── cache.py                   # Response caching + memory persistence
 ├── circuit_breaker.py         # API resilience pattern
+├── config.py                  # Exam registry, env config
 ├── logger.py                  # Structured JSON logging
 └── agents/
     ├── base.py                # Abstract agent base class
-    ├── orchestrator_agent.py  # Central coordinator (Nova Lite)
-    ├── tutor_agent.py         # Quiz generation (Nova Pro)
-    ├── grader_agent.py        # Answer evaluation (Nova Pro)
-    └── memory_agent.py        # Progress tracking (Python)
+    ├── orchestrator_agent.py  # Central coordinator (Nova Pro)
+    ├── tutor_agent.py         # Quiz generation (Nova Lite)
+    ├── grader_agent.py        # Answer evaluation (Nova Lite)
+    ├── memory_agent.py        # Progress tracking (Python, no LLM)
+    ├── explain_agent.py       # Concept explanation (Nova Lite)
+    └── hint_agent.py          # Hint generation (Nova Lite)
 
 syllabi/
-└── aws_ai_practitioner.json   # AWS AIF-C01 exam structure
+├── aws_ai_practitioner.json   # AIF-C01 exam structure
+└── aws_ai_pro.json            # AIP-C01 exam structure
 
-tests/                         # 41 tests, all passing
+tests/                         # 128 tests, all passing
 ```
 
 ---
@@ -234,8 +254,8 @@ tests/                         # 41 tests, all passing
 |-----------|-----------|
 | Language | Python 3.12+ |
 | AI Runtime | AWS Bedrock (Converse API) |
-| Orchestrator Model | Amazon Nova Lite |
-| Specialist Models | Amazon Nova Pro |
+| Orchestrator Model | Amazon Nova Pro |
+| Specialist Models | Amazon Nova Lite |
 | Persistence | JSON (file-based) |
 | Testing | pytest |
 

@@ -12,7 +12,7 @@ class ExplainAgent(Agent):
     """Explains certification concepts with exam-specific context."""
 
     def __init__(self, bedrock_client=None):
-        super().__init__(config.model_pro, bedrock_client)
+        super().__init__(config.model_lite, bedrock_client)
         self.logger = get_logger("ExplainAgent")
 
     def invoke(self, task: dict, context=None) -> dict:

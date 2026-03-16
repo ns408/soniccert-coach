@@ -36,7 +36,7 @@ class OrchestratorAgent(Agent):
             tools: Dictionary mapping tool names to callable functions
                    Example: {'generate_quiz': tutor_agent.generate_quiz, ...}
         """
-        super().__init__(config.model_lite, bedrock_client)
+        super().__init__(config.model_pro, bedrock_client)
         self.logger = get_logger("OrchestratorAgent")
         self.tools = tools or {}
         self.tool_config = self._build_tool_config()

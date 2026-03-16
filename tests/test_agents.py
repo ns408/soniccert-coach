@@ -21,10 +21,10 @@ class TestBaseAgent:
         mock_bedrock = Mock()
         
         tutor = TutorAgent(mock_bedrock)
-        assert tutor.model_id == "us.amazon.nova-pro-v1:0"
+        assert tutor.model_id == "us.amazon.nova-lite-v1:0"
         
         grader = GraderAgent(mock_bedrock)
-        assert grader.model_id == "us.amazon.nova-pro-v1:0"
+        assert grader.model_id == "us.amazon.nova-lite-v1:0"
     
     @patch('boto3.client')
     def test_bedrock_client_creation(self, mock_boto_client):
@@ -304,7 +304,7 @@ class TestOrchestratorAgent:
     def test_orchestrator_initialization(self):
         """Test orchestrator initializes with correct model"""
         from src.agents.orchestrator_agent import OrchestratorAgent
-        assert self.orchestrator.model_id == "us.amazon.nova-lite-v1:0"
+        assert self.orchestrator.model_id == "us.amazon.nova-pro-v1:0"
         assert self.orchestrator.tools == {}
         assert self.orchestrator.conversation_history == []
     

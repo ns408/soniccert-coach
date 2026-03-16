@@ -13,7 +13,7 @@ class TutorAgent(Agent):
     """Specialized agent for generating quiz questions and explanations"""
     
     def __init__(self, bedrock_client=None):
-        super().__init__(config.model_pro, bedrock_client)
+        super().__init__(config.model_lite, bedrock_client)
         self.logger = get_logger("TutorAgent")
     
     def invoke(self, task: Dict[str, Any], context: Dict[str, Any] = None) -> Dict[str, Any]:

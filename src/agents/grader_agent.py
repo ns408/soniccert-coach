@@ -13,7 +13,7 @@ class GraderAgent(Agent):
     """Specialized agent for grading answers and providing feedback"""
     
     def __init__(self, bedrock_client=None):
-        super().__init__(config.model_pro, bedrock_client)
+        super().__init__(config.model_lite, bedrock_client)
         self.logger = get_logger("GraderAgent")
     
     def invoke(self, task: Dict[str, Any], context: Dict[str, Any] = None) -> Dict[str, Any]:

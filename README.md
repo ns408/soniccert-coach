@@ -22,7 +22,7 @@ SonicCert Coach is a **multi-agent system** where four specialized agents coordi
 
 ```
                     ┌──────────────────────────────────────┐
-                    │      OrchestratorAgent (Nova Lite)    │
+                    │      OrchestratorAgent (Nova Pro)     │
                     │                                      │
                     │  Central reasoning & decision-making  │
                     │  Bedrock Converse API + Tool Use      │
@@ -33,7 +33,7 @@ SonicCert Coach is a **multi-agent system** where four specialized agents coordi
               │                       │                       │
    ┌──────────▼──────────┐ ┌─────────▼──────────┐ ┌─────────▼──────────┐
    │  TutorAgent         │ │  GraderAgent       │ │  MemoryAgent       │
-   │  (Nova Pro)         │ │  (Nova Pro)        │ │  (Python)          │
+   │  (Nova Lite)        │ │  (Nova Lite)       │ │  (Python)          │
    │                     │ │                    │ │                    │
    │  Quiz generation    │ │  Answer evaluation │ │  Progress tracking │
    │  Concept explain.   │ │  Detailed feedback │ │  Weak area analysis│
@@ -43,7 +43,7 @@ SonicCert Coach is a **multi-agent system** where four specialized agents coordi
                                       │
                     ┌─────────────────▼──────────────────────┐
                     │         AWS Bedrock Runtime             │
-                    │   us-east-1 | Nova Lite + Nova Pro      │
+                    │   us-east-1 | Nova Pro + Nova Lite      │
                     └────────────────────────────────────────┘
 ```
 
@@ -257,7 +257,22 @@ tests/                         # 128 tests, all passing
 | Orchestrator Model | Amazon Nova Pro |
 | Specialist Models | Amazon Nova Lite |
 | Persistence | JSON (file-based) |
-| Testing | pytest |
+| Testing | pytest + Hypothesis (property-based) |
+
+### Why Nova Pro for the Orchestrator, Nova Lite for Specialists?
+
+The model assignment is deliberate, not arbitrary:
+
+**OrchestratorAgent → Nova Pro**
+The orchestrator handles multi-turn reasoning, tool selection, and conversation state across an entire session. It needs to decide *which* tool to call, *when*, and *with what arguments* — often across several back-and-forth turns. Nova Pro's stronger reasoning capability handles this reliably, especially when the model returns multiple tool calls in a single turn (a real Bedrock edge case we handle explicitly).
+
+**TutorAgent, GraderAgent, ExplainAgent, HintAgent → Nova Lite**
+Each specialist receives a single, well-scoped task: "generate 5 quiz questions on topic X at difficulty Y" or "grade this answer". These are focused, single-shot calls where Nova Lite's speed and lower cost are the right trade-off. The orchestrator has already done the reasoning work; the specialist just needs to execute.
+
+**MemoryAgent → No LLM**
+Progress tracking, weak-area counting, and session statistics are pure arithmetic. Adding an LLM here would be waste — and a source of non-determinism where determinism is required.
+
+This pattern — a capable reasoning model orchestrating cheaper specialist models — is a core principle of cost-effective agentic AI design.
 
 ---
 
